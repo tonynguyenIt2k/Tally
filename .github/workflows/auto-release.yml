@@ -57,7 +57,19 @@ jobs:
 
       - name: Run MockK Unit Tests
         working-directory: android
-        run: gradle testDebugUnitTest --stacktrace --no-daemon
+        run: |
+          set -o pipefail
+          if ! gradle testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log; then
+            {
+              echo "### Unit Test / Compile Error"
+              echo '```text'
+              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:|AssertionError|ClassCastException" /tmp/gradle-test.log | tail -n 60 || true
+              echo "--- tail ---"
+              tail -n 60 /tmp/gradle-test.log || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Calculate next version & bump version.properties
         id: version
