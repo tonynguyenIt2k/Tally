@@ -1,0 +1,41 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+    <group
+        android:scaleX="0.76"
+        android:scaleY="0.76"
+        android:translateX="7.68"
+        android:translateY="7.68">
+        <!-- Calendar binding pegs -->
+        <path
+            android:fillColor="#DCEBD9"
+            android:pathData="M23.25,13h0a2.25,2.25 0 0,1 2.25,2.25v4.5a2.25,2.25 0 0,1 -2.25,2.25h0a2.25,2.25 0 0,1 -2.25,-2.25v-4.5a2.25,2.25 0 0,1 2.25,-2.25z" />
+        <path
+            android:fillColor="#DCEBD9"
+            android:pathData="M40.75,13h0a2.25,2.25 0 0,1 2.25,2.25v4.5a2.25,2.25 0 0,1 -2.25,2.25h0a2.25,2.25 0 0,1 -2.25,-2.25v-4.5a2.25,2.25 0 0,1 2.25,-2.25z" />
+        <!-- Calendar outline -->
+        <path
+            android:fillColor="#1CFFFFFF"
+            android:strokeColor="#F4F9F5"
+            android:strokeWidth="3.2"
+            android:pathData="M23,18h18a9,9 0 0,1 9,9v14a9,9 0 0,1 -9,9h-18a9,9 0 0,1 -9,-9v-14a9,9 0 0,1 9,-9z" />
+        <!-- Tally vertical bars -->
+        <path
+            android:fillColor="#DCEBD9"
+            android:pathData="M23.9,30h0a1.9,1.9 0 0,1 1.9,1.9v8.2a1.9,1.9 0 0,1 -1.9,1.9h0a1.9,1.9 0 0,1 -1.9,-1.9v-8.2a1.9,1.9 0 0,1 1.9,-1.9z" />
+        <path
+            android:fillColor="#8ED19C"
+            android:pathData="M31.4,27h0a1.9,1.9 0 0,1 1.9,1.9v11.2a1.9,1.9 0 0,1 -1.9,1.9h0a1.9,1.9 0 0,1 -1.9,-1.9v-11.2a1.9,1.9 0 0,1 1.9,-1.9z" />
+        <path
+            android:fillColor="#8ED19C"
+            android:pathData="M38.9,25h0a1.9,1.9 0 0,1 1.9,1.9v13.2a1.9,1.9 0 0,1 -1.9,1.9h0a1.9,1.9 0 0,1 -1.9,-1.9v-13.2a1.9,1.9 0 0,1 1.9,-1.9z" />
+        <!-- Gold tally slash -->
+        <path
+            android:strokeColor="#F6D16C"
+            android:strokeWidth="3"
+            android:strokeLineCap="round"
+            android:pathData="M19.5,39.5 L44.5,29" />
+    </group>
+</vector>
