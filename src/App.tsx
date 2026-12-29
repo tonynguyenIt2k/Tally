@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download } from 'lucide-react';
 import { TallyIcon } from './components/monii/MoniiArtwork';
 import { MoniiApp } from './components/monii/MoniiApp';
+import { ErrorBoundary } from './components/monii/ErrorBoundary';
 import {
   AndroidStudioPanel,
   downloadAndroidZip,
@@ -121,7 +122,9 @@ export default function App() {
             mobileMode === 'PREVIEW' ? 'block' : 'hidden lg:block'
           }`}
         >
-          <MoniiApp />
+          <ErrorBoundary>
+            <MoniiApp />
+          </ErrorBoundary>
         </div>
 
         {/* Right: Native Android Kotlin Source Explorer & ZIP Export */}

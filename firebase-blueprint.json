@@ -1,0 +1,235 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and budget preferences stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Display name shown inside Tally.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Owner email address (PII, owner-only).",
+          "maxLength": 160
+        },
+        "monthlyLimit": {
+          "type": "integer",
+          "description": "Monthly expense budget limit in VND."
+        },
+        "thresholdLow": {
+          "type": "integer",
+          "description": "Calendar low-spending threshold in VND."
+        },
+        "thresholdHigh": {
+          "type": "integer",
+          "description": "Calendar high-spending threshold in VND."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Display currency symbol.",
+          "maxLength": 8
+        },
+        "darkMode": {
+          "type": "boolean",
+          "description": "Preferred color theme."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "userName",
+        "email",
+        "monthlyLimit",
+        "thresholdLow",
+        "thresholdHigh",
+        "currency",
+        "darkMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Transaction": {
+      "title": "Transaction",
+      "description": "Single income or expense entry under a user's money calendar.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID matching the parent user document.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short transaction title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Positive integer VND amount."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["EXPENSE", "INCOME"],
+          "description": "Transaction direction."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FOOD",
+            "DRINK",
+            "TRANSPORT",
+            "SHOPPING",
+            "HOUSING",
+            "ENTERTAINMENT",
+            "HEALTH",
+            "SALARY",
+            "BONUS",
+            "OTHER"
+          ],
+          "description": "Expense or income category."
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10,
+          "description": "ISO date YYYY-MM-DD."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional note."
+        },
+        "photoPreset": {
+          "type": "string",
+          "enum": ["kimbap", "noodle", "pho", "comtam", "bento"],
+          "description": "Optional preset meal icon."
+        },
+        "isBillPayment": {
+          "type": "boolean",
+          "description": "Whether this transaction paid a scheduled bill."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        }
+      },
+      "required": ["ownerId", "title", "amount", "type", "category", "date", "createdAt"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "Scheduled recurring or one-time bill under a user account.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID matching the parent user document.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Bill name."
+        },
+        "amount": {
+          "type": "integer",
+          "description": "Positive VND amount."
+        },
+        "dueDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10,
+          "description": "Due date YYYY-MM-DD."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "FOOD",
+            "DRINK",
+            "TRANSPORT",
+            "SHOPPING",
+            "HOUSING",
+            "ENTERTAINMENT",
+            "HEALTH",
+            "SALARY",
+            "BONUS",
+            "OTHER"
+          ],
+          "description": "Bill category."
+        },
+        "recurringMonthly": {
+          "type": "boolean",
+          "description": "Recurs monthly."
+        },
+        "isPaid": {
+          "type": "boolean",
+          "description": "Payment completion status."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional note."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "amount",
+        "dueDate",
+        "category",
+        "recurringMonthly",
+        "isPaid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only profile and budget settings."
+    },
+    "/users/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/Transaction" },
+      "description": "User-scoped income and expense entries."
+    },
+    "/users/{userId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "User-scoped scheduled bills."
+    }
+  }
+}

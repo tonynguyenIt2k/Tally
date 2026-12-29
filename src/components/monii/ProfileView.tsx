@@ -1,11 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
   Download,
+  HelpCircle,
+  LogOut,
   Moon,
   RefreshCw,
   RotateCcw,
   Save,
+  ShieldAlert,
   Sun,
 } from 'lucide-react';
 import type { BudgetSettings, Transaction } from '../../types/monii';
@@ -13,20 +17,30 @@ import { formatVnd } from '../../data/seedData';
 
 interface ProfileViewProps {
   settings: BudgetSettings;
+  userEmail?: string;
+  authProvider?: 'google' | 'password' | 'guest';
+  emailVerified?: boolean;
   transactions: Transaction[];
   lastSyncedAt: number | null;
   onUpdateSettings: (patch: Partial<BudgetSettings>) => void;
-  onSyncNow: () => void;
-  onResetSeed: () => void;
+  onSyncNow: () => Promise<void> | void;
+  onResetSeed: () => Promise<void> | void;
+  onReplayTour: () => void;
+  onSignOut: () => void;
 }
 
 export function ProfileView({
   settings,
+  userEmail,
+  authProvider = 'guest',
+  emailVerified = false,
   transactions,
   lastSyncedAt,
   onUpdateSettings,
   onSyncNow,
   onResetSeed,
+  onReplayTour,
+  onSignOut,
 }: ProfileViewProps) {
   const [name, setName] = useState(settings.userName);
   const [limit, setLimit] = useState(String(settings.monthlyLimit));
@@ -34,15 +48,28 @@ export function ProfileView({
   const [high, setHigh] = useState(String(settings.thresholdHigh));
   const [savedNotice, setSavedNotice] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [importing, setImporting] = useState(false);
+
+  useEffect(() => {
+    setName(settings.userName);
+    setLimit(String(settings.monthlyLimit));
+    setLow(String(settings.thresholdLow));
+    setHigh(String(settings.thresholdHigh));
+  }, [settings.userName, settings.monthlyLimit, settings.thresholdLow, settings.thresholdHigh]);
+
+  const isCloudVerified = authProvider !== 'guest' && emailVerified;
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedLimit = Math.max(100_000, Number(limit.replace(/[^\d]/g, '')) || 20_000_000);
+    const parsedLimit = Math.max(
+      100_000,
+      Math.min(10_000_000_000, Number(limit.replace(/[^\d]/g, '')) || 20_000_000)
+    );
     const parsedLow = Math.max(10_000, Number(low.replace(/[^\d]/g, '')) || 100_000);
     const parsedHigh = Math.max(parsedLow + 50_000, Number(high.replace(/[^\d]/g, '')) || 500_000);
 
     onUpdateSettings({
-      userName: name.trim() || 'Minh Anh',
+      userName: (name.trim() || 'Minh Anh').slice(0, 80),
       monthlyLimit: parsedLimit,
       thresholdLow: parsedLow,
       thresholdHigh: parsedHigh,
@@ -51,12 +78,22 @@ export function ProfileView({
     setTimeout(() => setSavedNotice(false), 1800);
   };
 
-  const handleSync = () => {
+  const handleSync = async () => {
     setSyncing(true);
-    setTimeout(() => {
-      onSyncNow();
+    try {
+      await onSyncNow();
+    } finally {
       setSyncing(false);
-    }, 650);
+    }
+  };
+
+  const handleImportSample = async () => {
+    setImporting(true);
+    try {
+      await onResetSeed();
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleExportCsv = () => {
@@ -90,6 +127,13 @@ export function ProfileView({
       })
     : 'Chưa đồng bộ';
 
+  const providerLabel =
+    authProvider === 'google'
+      ? 'Google'
+      : authProvider === 'password'
+      ? 'Email / Mật khẩu'
+      : 'Offline';
+
   return (
     <div className="px-4 pb-28 space-y-4">
       {/* User Summary */}
@@ -99,7 +143,19 @@ export function ProfileView({
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[16px] font-extrabold truncate">{settings.userName}</p>
-          <p className="text-[11.5px] text-[#CDE0D2] tabular-nums">
+          {userEmail && <p className="text-[10.5px] text-[#B8D2C0] truncate">{userEmail}</p>}
+          <div className="flex items-center gap-1.5 mt-1 text-[10.5px] text-[#D8EBDD]">
+            {isCloudVerified ? (
+              <Cloud className="w-3 h-3 text-[#8ED19C] shrink-0" />
+            ) : authProvider === 'password' && !emailVerified ? (
+              <ShieldAlert className="w-3 h-3 text-[#F6D16C] shrink-0" />
+            ) : null}
+            <span className="truncate">
+              {providerLabel}
+              {authProvider === 'password' && !emailVerified ? ' · Chờ xác minh email' : ''}
+            </span>
+          </div>
+          <p className="text-[10.5px] text-[#CDE0D2] tabular-nums mt-0.5">
             Hạn mức: {formatVnd(settings.monthlyLimit, settings.currency)} / tháng
           </p>
         </div>
@@ -128,6 +184,7 @@ export function ProfileView({
           </span>
           <input
             type="text"
+            maxLength={80}
             value={name}
             onChange={(e) => setName(e.target.value)}
             className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[13px] text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
@@ -195,17 +252,23 @@ export function ProfileView({
       {/* Data & Sync Actions */}
       <section className="rounded-[24px] bg-white dark:bg-[#1A2420] border border-[#EDF2EE] dark:border-[#283630] p-3.5 space-y-2">
         <div className="px-1 pb-1 flex items-center justify-between text-[11px] text-[#6D7E75] dark:text-[#96ACA0]">
-          <span>Đồng bộ ngoại tuyến (Room + Retrofit)</span>
+          <span>{isCloudVerified ? 'Cloud Firestore Sync' : 'Lưu cục bộ (Offline)'}</span>
           <span className="tabular-nums font-semibold">{syncLabel}</span>
         </div>
 
         <button
           type="button"
-          onClick={handleSync}
+          onClick={() => void handleSync()}
           disabled={syncing}
-          className="w-full py-2.5 px-3.5 rounded-xl bg-[#F1F6F1] dark:bg-[#24322B] hover:bg-[#E4EFE4] dark:hover:bg-[#2E3F36] text-[#244333] dark:text-[#C5E3CF] text-[12.5px] font-bold flex items-center justify-between transition cursor-pointer"
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#F1F6F1] dark:bg-[#24322B] hover:bg-[#E4EFE4] dark:hover:bg-[#2E3F36] text-[#244333] dark:text-[#C5E3CF] text-[12.5px] font-bold flex items-center justify-between transition disabled:opacity-60 cursor-pointer"
         >
-          <span>{syncing ? 'Đang đồng bộ dữ liệu...' : 'Đồng bộ ngay'}</span>
+          <span>
+            {syncing
+              ? 'Đang đồng bộ dữ liệu...'
+              : isCloudVerified
+              ? 'Đồng bộ từ Firestore ngay'
+              : 'Cập nhật trạng thái đồng bộ'}
+          </span>
           <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
         </button>
 
@@ -220,11 +283,36 @@ export function ProfileView({
 
         <button
           type="button"
-          onClick={onResetSeed}
-          className="w-full py-2.5 px-3.5 rounded-xl bg-[#FDF4F4] dark:bg-[#352124] hover:bg-[#FCE8E8] dark:hover:bg-[#43292D] text-[#B91C1C] dark:text-[#FCA5A5] text-[12.5px] font-semibold flex items-center justify-between transition cursor-pointer"
+          onClick={onReplayTour}
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#F6F8F7] dark:bg-[#222D28] hover:bg-[#EAF0EC] dark:hover:bg-[#2B3A33] text-[#31443A] dark:text-[#D5E4DB] text-[12.5px] font-semibold flex items-center justify-between transition cursor-pointer"
         >
-          <span>Khôi phục dữ liệu mẫu tháng 12/2026</span>
-          <RotateCcw className="w-4 h-4" />
+          <span>Xem lại hướng dẫn sử dụng</span>
+          <HelpCircle className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => void handleImportSample()}
+          disabled={importing}
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#FDF4F4] dark:bg-[#352124] hover:bg-[#FCE8E8] dark:hover:bg-[#43292D] text-[#B91C1C] dark:text-[#FCA5A5] text-[12.5px] font-semibold flex items-center justify-between transition disabled:opacity-60 cursor-pointer"
+        >
+          <span>
+            {importing
+              ? 'Đang nhập dữ liệu mẫu...'
+              : isCloudVerified
+              ? 'Nhập 10 mục mẫu tháng 12/2026 lên Firestore'
+              : 'Khôi phục dữ liệu mẫu tháng 12/2026'}
+          </span>
+          <RotateCcw className={`w-4 h-4 ${importing ? 'animate-spin' : ''}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          className="w-full py-2.5 px-3.5 rounded-xl border border-[#DCE5DC] dark:border-[#2E3F36] text-[#4C5F55] dark:text-[#B4C8BC] hover:bg-[#EFF4EF] dark:hover:bg-[#25332C] text-[12.5px] font-semibold flex items-center justify-between transition cursor-pointer"
+        >
+          <span>Đăng xuất & quay lại giới thiệu</span>
+          <LogOut className="w-4 h-4" />
         </button>
       </section>
     </div>

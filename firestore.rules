@@ -1,0 +1,279 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidCategory(cat) {
+      return cat in [
+        'FOOD',
+        'DRINK',
+        'TRANSPORT',
+        'SHOPPING',
+        'HOUSING',
+        'ENTERTAINMENT',
+        'HEALTH',
+        'SALARY',
+        'BONUS',
+        'OTHER'
+      ];
+    }
+
+    function isValidDateIso(dateStr) {
+      return dateStr is string && dateStr.size() == 10 && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'userName',
+          'email',
+          'monthlyLimit',
+          'thresholdLow',
+          'thresholdHigh',
+          'currency',
+          'darkMode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'userName',
+          'email',
+          'monthlyLimit',
+          'thresholdLow',
+          'thresholdHigh',
+          'currency',
+          'darkMode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid.size() <= 128
+        && data.userName is string
+        && data.userName.size() >= 1
+        && data.userName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 160
+        && data.monthlyLimit is int
+        && data.monthlyLimit >= 100000
+        && data.monthlyLimit <= 10000000000
+        && data.thresholdLow is int
+        && data.thresholdLow >= 1000
+        && data.thresholdHigh is int
+        && data.thresholdHigh > data.thresholdLow
+        && data.currency is string
+        && data.currency.size() >= 1
+        && data.currency.size() <= 8
+        && data.darkMode is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data, userId) {
+      return data.keys().hasAll(['ownerId', 'title', 'amount', 'type', 'category', 'date', 'createdAt'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'amount',
+          'type',
+          'category',
+          'date',
+          'note',
+          'photoPreset',
+          'isBillPayment',
+          'createdAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.amount is int
+        && data.amount > 0
+        && data.amount <= 10000000000
+        && data.type in ['EXPENSE', 'INCOME']
+        && isValidCategory(data.category)
+        && isValidDateIso(data.date)
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && (!('photoPreset' in data) || (data.photoPreset in ['kimbap', 'noodle', 'pho', 'comtam', 'bento']))
+        && (!('isBillPayment' in data) || data.isBillPayment is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBill(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'amount',
+          'dueDate',
+          'category',
+          'recurringMonthly',
+          'isPaid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'amount',
+          'dueDate',
+          'category',
+          'recurringMonthly',
+          'isPaid',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId.size() <= 128
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.amount is int
+        && data.amount > 0
+        && data.amount <= 10000000000
+        && isValidDateIso(data.dueDate)
+        && isValidCategory(data.category)
+        && data.recurringMonthly is bool
+        && data.isPaid is bool
+        && (!('note' in data) || (data.note is string && data.note.size() <= 300))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      // Strictly owner-only read/write to isolate PII (email)
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isVerified()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'userName',
+          'monthlyLimit',
+          'thresholdLow',
+          'thresholdHigh',
+          'currency',
+          'darkMode',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      match /transactions/{transactionId} {
+        allow get: if isValidId(userId) && isValidId(transactionId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(transactionId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidTransaction(incoming(), userId)
+          && incoming().createdAt == request.time;
+
+        allow update: if isValidId(userId)
+          && isValidId(transactionId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidTransaction(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'amount',
+            'type',
+            'category',
+            'date',
+            'note',
+            'photoPreset'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId) && isVerified();
+      }
+
+      match /bills/{billId} {
+        allow get: if isValidId(userId) && isValidId(billId) && isOwner(userId);
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(billId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidBill(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(userId)
+          && isValidId(billId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidBill(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['isPaid', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'amount',
+              'dueDate',
+              'category',
+              'recurringMonthly',
+              'note',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isValidId(userId) && isValidId(billId) && isOwner(userId) && isVerified();
+      }
+    }
+  }
+}

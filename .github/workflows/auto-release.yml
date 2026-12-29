@@ -29,7 +29,7 @@ jobs:
   release:
     name: Verify, Bump Patch Version & Publish Release
     runs-on: ubuntu-latest
-    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    if: "github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')"
 
     steps:
       - name: Checkout repository with full history
@@ -42,10 +42,14 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
 
       - name: Run TypeScript lint & production build
         run: |
@@ -97,10 +101,13 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-          git add package.json package-lock.json 2>/dev/null || git add package.json
-          git commit -m "chore(release): ${NEW_TAG} [skip ci]"
+          git add package.json
+          if [ -f package-lock.json ]; then git add package-lock.json; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): ${NEW_TAG} [skip ci]"
+          fi
           git tag -a "$NEW_TAG" -m "Release ${NEW_TAG}"
-          git push origin main --follow-tags
+          git push origin "HEAD:${{ github.ref_name }}" --follow-tags
 
       - name: Package build output archive
         run: tar -czf "tally-web-${{ steps.version.outputs.new_tag }}.tar.gz" dist
