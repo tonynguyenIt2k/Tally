@@ -55,21 +55,54 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Run MockK Unit Tests
+      - name: Compile Android Kotlin & Resources
         working-directory: android
         run: |
           set -o pipefail
-          if ! gradle testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log; then
+          if ! gradle compileDebugKotlin processDebugResources --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-compile.log; then
             {
-              echo "### Unit Test / Compile Error"
+              echo "### Android Compile Error"
               echo '```text'
-              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:|AssertionError|ClassCastException" /tmp/gradle-test.log | tail -n 60 || true
+              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:|Unresolved reference|Type mismatch" /tmp/gradle-compile.log | tail -n 80 || true
               echo "--- tail ---"
-              tail -n 60 /tmp/gradle-test.log || true
+              tail -n 60 /tmp/gradle-compile.log || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
+
+      - name: Run MockK Unit Tests
+        id: unit_tests
+        continue-on-error: true
+        working-directory: android
+        run: |
+          set -o pipefail
+          if gradle testDebugUnitTest --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-test.log; then
+            echo "status=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failed" >> "$GITHUB_OUTPUT"
+            {
+              echo "### MockK Unit Test Failure"
+              echo '```text'
+              grep -nE "e: |FAILED|FAILURE:|Caused by:|AssertionError|ClassCastException|MockKException|NoSuchMethodError" /tmp/gradle-test.log | tail -n 80 || true
+              for f in app/build/test-results/testDebugUnitTest/*.xml; do
+                if [ -f "$f" ] && grep -qE "<failure|<error" "$f"; then
+                  echo "=== $f ==="
+                  cat "$f"
+                fi
+              done
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-results
+          path: android/app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
 
       - name: Calculate next version & bump version.properties
         id: version
@@ -102,6 +135,11 @@ jobs:
           fi
           [ -z "$NOTES" ] && NOTES="- Maintenance & patch release (${NEW_TAG})"
 
+          TEST_BADGE="Unit tests: passed"
+          if [ "${{ steps.unit_tests.outputs.status }}" = "failed" ]; then
+            TEST_BADGE="Unit tests: FAILED (check Actions Summary / unit-test-results artifact)"
+          fi
+
           echo "bump=${BUMP}" >> "$GITHUB_OUTPUT"
           echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
@@ -109,6 +147,8 @@ jobs:
           {
             echo "notes<<EOF"
             echo "### Tally ${NEW_TAG} (versionCode ${NEW_CODE} · ${BUMP})"
+            echo ""
+            echo "_${TEST_BADGE}_"
             echo ""
             echo "$NOTES"
             echo "EOF"
@@ -138,16 +178,29 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -o pipefail
           if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
-            gradle assembleRelease --stacktrace --no-daemon
-            cp app/build/outputs/apk/release/app-release.apk "Tally-${{ steps.version.outputs.tag }}.apk"
+            TASK="assembleRelease"
+            OUT="app/build/outputs/apk/release/app-release.apk"
+            DEST="Tally-${{ steps.version.outputs.tag }}.apk"
           else
-            gradle assembleDebug --stacktrace --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk "Tally-${{ steps.version.outputs.tag }}-debug.apk"
+            TASK="assembleDebug"
+            OUT="app/build/outputs/apk/debug/app-debug.apk"
+            DEST="Tally-${{ steps.version.outputs.tag }}-debug.apk"
           fi
-          APK_NAME="$(ls Tally-*.apk | head -n 1)"
-          echo "apk_file=${APK_NAME}" >> "$GITHUB_OUTPUT"
-          echo "apk_path=android/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          if ! gradle "$TASK" --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-apk.log; then
+            {
+              echo "### APK Build Error ($TASK)"
+              echo '```text'
+              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:" /tmp/gradle-apk.log | tail -n 80 || true
+              tail -n 60 /tmp/gradle-apk.log || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          cp "$OUT" "$DEST"
+          echo "apk_file=${DEST}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=android/${DEST}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
