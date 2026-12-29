@@ -1,0 +1,232 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  Moon,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Sun,
+} from 'lucide-react';
+import type { BudgetSettings, Transaction } from '../../types/monii';
+import { formatVnd } from '../../data/seedData';
+
+interface ProfileViewProps {
+  settings: BudgetSettings;
+  transactions: Transaction[];
+  lastSyncedAt: number | null;
+  onUpdateSettings: (patch: Partial<BudgetSettings>) => void;
+  onSyncNow: () => void;
+  onResetSeed: () => void;
+}
+
+export function ProfileView({
+  settings,
+  transactions,
+  lastSyncedAt,
+  onUpdateSettings,
+  onSyncNow,
+  onResetSeed,
+}: ProfileViewProps) {
+  const [name, setName] = useState(settings.userName);
+  const [limit, setLimit] = useState(String(settings.monthlyLimit));
+  const [low, setLow] = useState(String(settings.thresholdLow));
+  const [high, setHigh] = useState(String(settings.thresholdHigh));
+  const [savedNotice, setSavedNotice] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsedLimit = Math.max(100_000, Number(limit.replace(/[^\d]/g, '')) || 20_000_000);
+    const parsedLow = Math.max(10_000, Number(low.replace(/[^\d]/g, '')) || 100_000);
+    const parsedHigh = Math.max(parsedLow + 50_000, Number(high.replace(/[^\d]/g, '')) || 500_000);
+
+    onUpdateSettings({
+      userName: name.trim() || 'Minh Anh',
+      monthlyLimit: parsedLimit,
+      thresholdLow: parsedLow,
+      thresholdHigh: parsedHigh,
+    });
+    setSavedNotice(true);
+    setTimeout(() => setSavedNotice(false), 1800);
+  };
+
+  const handleSync = () => {
+    setSyncing(true);
+    setTimeout(() => {
+      onSyncNow();
+      setSyncing(false);
+    }, 650);
+  };
+
+  const handleExportCsv = () => {
+    const header = 'ID,Ngày,Loại,Danh mục,Tiêu đề,Số tiền (VND),Ghi chú';
+    const rows = transactions.map((t) =>
+      [
+        t.id,
+        t.date,
+        t.type,
+        t.category,
+        `"${t.title.replace(/"/g, '""')}"`,
+        t.amount,
+        `"${(t.note || '').replace(/"/g, '""')}"`,
+      ].join(',')
+    );
+    const blob = new Blob([[header, ...rows].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tally-transactions.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const syncLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleString('vi-VN', {
+        hour: '2-digit',
+        minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+      })
+    : 'Chưa đồng bộ';
+
+  return (
+    <div className="px-4 pb-28 space-y-4">
+      {/* User Summary */}
+      <section className="rounded-[24px] bg-gradient-to-br from-[#345443] to-[#233A2E] text-white p-4 flex items-center gap-3.5">
+        <div className="w-13 h-13 rounded-2xl bg-[#E9F3E9] text-[#233A2E] font-extrabold text-[18px] flex items-center justify-center shrink-0">
+          {settings.userName.slice(0, 2).toUpperCase()}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-[16px] font-extrabold truncate">{settings.userName}</p>
+          <p className="text-[11.5px] text-[#CDE0D2] tabular-nums">
+            Hạn mức: {formatVnd(settings.monthlyLimit, settings.currency)} / tháng
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onUpdateSettings({ darkMode: !settings.darkMode })}
+          aria-label="Đổi giao diện sáng tối"
+          className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 transition flex items-center justify-center shrink-0 cursor-pointer"
+        >
+          {settings.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+        </button>
+      </section>
+
+      {/* Budget & Threshold Settings Form */}
+      <form
+        onSubmit={handleSave}
+        className="rounded-[24px] bg-white dark:bg-[#1A2420] border border-[#EDF2EE] dark:border-[#283630] p-4 space-y-3"
+      >
+        <h3 className="text-[13px] font-bold text-[#1F3128] dark:text-[#E7F2EB]">
+          Cài đặt hạn mức & màu lịch
+        </h3>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+            Tên hiển thị
+          </span>
+          <input
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[13px] text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
+          />
+        </label>
+
+        <label className="block space-y-1">
+          <span className="text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+            Hạn mức chi tiêu tháng (VND)
+          </span>
+          <input
+            type="text"
+            inputMode="numeric"
+            value={limit}
+            onChange={(e) => setLimit(e.target.value)}
+            className="w-full px-3.5 py-2.5 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[13px] text-[#1F3128] dark:text-[#E7F2EB] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#31503F]"
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-2.5">
+          <label className="block space-y-1">
+            <span className="text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+              Ngưỡng thấp (&lt;)
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={low}
+              onChange={(e) => setLow(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12.5px] text-[#1F3128] dark:text-[#E7F2EB] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#31503F]"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+              Ngưỡng cao (&gt;)
+            </span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={high}
+              onChange={(e) => setHigh(e.target.value)}
+              className="w-full px-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12.5px] text-[#1F3128] dark:text-[#E7F2EB] tabular-nums focus:outline-none focus:ring-2 focus:ring-[#31503F]"
+            />
+          </label>
+        </div>
+
+        <button
+          type="submit"
+          className="w-full py-2.5 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[13px] font-bold flex items-center justify-center gap-2 transition cursor-pointer"
+        >
+          {savedNotice ? (
+            <>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Đã lưu cài đặt</span>
+            </>
+          ) : (
+            <>
+              <Save className="w-4 h-4" />
+              <span>Lưu thay đổi</span>
+            </>
+          )}
+        </button>
+      </form>
+
+      {/* Data & Sync Actions */}
+      <section className="rounded-[24px] bg-white dark:bg-[#1A2420] border border-[#EDF2EE] dark:border-[#283630] p-3.5 space-y-2">
+        <div className="px-1 pb-1 flex items-center justify-between text-[11px] text-[#6D7E75] dark:text-[#96ACA0]">
+          <span>Đồng bộ ngoại tuyến (Room + Retrofit)</span>
+          <span className="tabular-nums font-semibold">{syncLabel}</span>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSync}
+          disabled={syncing}
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#F1F6F1] dark:bg-[#24322B] hover:bg-[#E4EFE4] dark:hover:bg-[#2E3F36] text-[#244333] dark:text-[#C5E3CF] text-[12.5px] font-bold flex items-center justify-between transition cursor-pointer"
+        >
+          <span>{syncing ? 'Đang đồng bộ dữ liệu...' : 'Đồng bộ ngay'}</span>
+          <RefreshCw className={`w-4 h-4 ${syncing ? 'animate-spin' : ''}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#F6F8F7] dark:bg-[#222D28] hover:bg-[#EAF0EC] dark:hover:bg-[#2B3A33] text-[#31443A] dark:text-[#D5E4DB] text-[12.5px] font-semibold flex items-center justify-between transition cursor-pointer"
+        >
+          <span>Xuất dữ liệu CSV ({transactions.length} giao dịch)</span>
+          <Download className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          onClick={onResetSeed}
+          className="w-full py-2.5 px-3.5 rounded-xl bg-[#FDF4F4] dark:bg-[#352124] hover:bg-[#FCE8E8] dark:hover:bg-[#43292D] text-[#B91C1C] dark:text-[#FCA5A5] text-[12.5px] font-semibold flex items-center justify-between transition cursor-pointer"
+        >
+          <span>Khôi phục dữ liệu mẫu tháng 12/2026</span>
+          <RotateCcw className="w-4 h-4" />
+        </button>
+      </section>
+    </div>
+  );
+}

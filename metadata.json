@@ -1,0 +1,6 @@
+{
+  "name": "MONii Money Calendar",
+  "description": "Vietnamese personal finance money calendar preview with a complete downloadable Native Android Kotlin, Jetpack Compose, Clean Architecture, Hilt, Room, Retrofit, and MockK project.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

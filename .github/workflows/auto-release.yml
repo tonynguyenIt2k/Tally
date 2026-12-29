@@ -1,0 +1,116 @@
+name: Auto Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: 'Version bump type (patch, minor, major)'
+        required: false
+        default: 'patch'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, Bump Patch Version & Publish Release
+    runs-on: ubuntu-latest
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run TypeScript lint & production build
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Calculate next semantic version & update package.json
+        id: version
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          LAST_COMMIT_MSG="$(git log -1 --pretty=%B)"
+          BUMP="${{ github.event.inputs.bump }}"
+
+          if [ -z "$BUMP" ]; then
+            if echo "$LAST_COMMIT_MSG" | grep -qE "BREAKING CHANGE|^[a-z]+(\(.+\))?!:"; then
+              BUMP="major"
+            elif echo "$LAST_COMMIT_MSG" | grep -qE "^feat(\(.+\))?:"; then
+              BUMP="minor"
+            else
+              BUMP="patch"
+            fi
+          fi
+
+          PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "")"
+          NEW_VERSION="$(npm version "$BUMP" --no-git-tag-version | sed 's/^v//')"
+          NEW_TAG="v${NEW_VERSION}"
+
+          if [ -n "$PREV_TAG" ]; then
+            NOTES="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" | grep -v "\[skip ci\]" || true)"
+          else
+            NOTES="$(git log -n 15 --no-merges --pretty=format:"- %s (%h)" | grep -v "\[skip ci\]" || true)"
+          fi
+
+          if [ -z "$NOTES" ]; then
+            NOTES="- Maintenance & patch release (${NEW_TAG})"
+          fi
+
+          echo "new_version=${NEW_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "new_tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "bump=${BUMP}" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "notes<<EOF"
+            echo "### Changes in ${NEW_TAG} (${BUMP})"
+            echo ""
+            echo "$NOTES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+          git add package.json package-lock.json 2>/dev/null || git add package.json
+          git commit -m "chore(release): ${NEW_TAG} [skip ci]"
+          git tag -a "$NEW_TAG" -m "Release ${NEW_TAG}"
+          git push origin main --follow-tags
+
+      - name: Package build output archive
+        run: tar -czf "tally-web-${{ steps.version.outputs.new_tag }}.tar.gz" dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.new_tag }}
+          name: "Tally ${{ steps.version.outputs.new_tag }}"
+          body: ${{ steps.version.outputs.notes }}
+          files: "tally-web-${{ steps.version.outputs.new_tag }}.tar.gz"
+          draft: false
+          prerelease: false
