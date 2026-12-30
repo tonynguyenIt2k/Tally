@@ -2,42 +2,49 @@ package com.monii.moneycalendar.presentation.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.monii.moneycalendar.presentation.bills.BillsScreen
+import com.monii.moneycalendar.presentation.calendar.CalendarExtrasViewModel
 import com.monii.moneycalendar.presentation.calendar.CalendarScreen
-import com.monii.moneycalendar.presentation.onboarding.GuidedTourDialog
+import com.monii.moneycalendar.presentation.calendar.CalendarViewModel
+import com.monii.moneycalendar.presentation.components.*
+import com.monii.moneycalendar.presentation.onboarding.GuidedTourOverlay
 import com.monii.moneycalendar.presentation.onboarding.LoginScreen
 import com.monii.moneycalendar.presentation.onboarding.OnboardingScreen
+import com.monii.moneycalendar.presentation.onboarding.TOUR_STEPS_LIST
 import com.monii.moneycalendar.presentation.profile.ProfileScreen
 import com.monii.moneycalendar.presentation.session.SessionUiState
 import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.stats.StatsScreen
-import com.monii.moneycalendar.presentation.theme.DarkCardBorder
-import com.monii.moneycalendar.presentation.theme.LightCardBorder
+import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.formatMonthLabel
+import java.time.LocalDate
 
 sealed class MoniiRoute(val route: String, val label: String, val icon: ImageVector) {
-    data object Calendar : MoniiRoute("calendar", "Lịch", Icons.Rounded.CalendarMonth)
+    data object Calendar : MoniiRoute("calendar", "Lịch", Icons.Rounded.DateRange)
     data object Bills : MoniiRoute("bills", "Hóa đơn", Icons.Rounded.Description)
     data object Stats : MoniiRoute("stats", "Thống kê", Icons.Rounded.PieChart)
     data object Profile : MoniiRoute("profile", "Cá nhân", Icons.Rounded.Person)
@@ -50,8 +57,12 @@ sealed class MoniiRoute(val route: String, val label: String, val icon: ImageVec
 @Composable
 fun MoniiNavGraph(
     session: SessionUiState,
-    sessionViewModel: SessionViewModel
+    sessionViewModel: SessionViewModel,
+    calendarViewModel: CalendarViewModel = hiltViewModel(),
+    extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
+    val isDark = session.isDarkTheme
+
     if (!session.hasCompletedOnboarding) {
         OnboardingScreen(onFinish = { sessionViewModel.finishOnboarding() })
         return
@@ -59,8 +70,9 @@ fun MoniiNavGraph(
 
     if (!session.isLoggedIn) {
         LoginScreen(
-            onAuthenticated = { name, email ->
-                sessionViewModel.signInLocal(name = name, email = email, isGuest = false)
+            isDarkTheme = isDark,
+            onAuthenticated = { name, email, limit ->
+                sessionViewModel.signInLocal(name = name, email = email, isGuest = false, monthlyLimit = limit)
             },
             onGuestMode = {
                 sessionViewModel.signInLocal(name = "Minh Anh", email = "", isGuest = true)
@@ -72,118 +84,324 @@ fun MoniiNavGraph(
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentDest = backStack?.destination
-    val isDark = session.isDarkTheme
-    val cardBorder = if (isDark) DarkCardBorder else LightCardBorder
+    val extras by extrasViewModel.extrasState.collectAsStateWithLifecycle()
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            Box(
+    LaunchedEffect(session.currentMonth) {
+        extrasViewModel.setMonth(session.currentMonth)
+    }
+
+    // Bottom sheets state (matching MoniiApp.tsx)
+    var detailDate by remember { mutableStateOf<LocalDate?>(null) }
+    var addSheetState by remember { mutableStateOf<Pair<LocalDate, Boolean>?>(null) }
+    var showVoiceSheet by remember { mutableStateOf(false) }
+    var showGallerySheet by remember { mutableStateOf(false) }
+
+    val navigateToTab: (String) -> Unit = { route ->
+        navController.navigate(route) {
+            popUpTo(MoniiRoute.Calendar.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    val headerBorder = if (isDark) HeaderBorderDark else HeaderBorderLight
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            // Shared App Top Header (exact match to MoniiApp.tsx)
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.background)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(26.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = if (isDark) 2.dp else 6.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(1.dp, cardBorder, RoundedCornerShape(26.dp))
-                        .clip(RoundedCornerShape(26.dp))
+                MoniiLogo(isDarkTheme = isDark)
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    NavigationBar(
-                        containerColor = Color.Transparent,
-                        tonalElevation = 0.dp,
-                        windowInsets = WindowInsets(0, 0, 0, 0),
-                        modifier = Modifier.height(68.dp)
+                    // Sun / Moon Theme button
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0xFF1D2823) else Color.White)
+                            .border(1.dp, headerBorder, CircleShape)
+                            .clickable { sessionViewModel.toggleDarkTheme() },
+                        contentAlignment = Alignment.Center
                     ) {
-                        MoniiRoute.bottomTabs.forEach { tab ->
-                            val selected = currentDest?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(MoniiRoute.Calendar.route) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                ),
-                                icon = {
-                                    Icon(tab.icon, contentDescription = tab.label, modifier = Modifier.size(22.dp))
-                                },
-                                label = {
-                                    Text(
-                                        text = tab.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1
-                                    )
-                                }
-                            )
+                        Icon(
+                            imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                            contentDescription = "Chuyển giao diện sáng tối",
+                            tint = if (isDark) Color(0xFFE2EFE6) else Color(0xFF2B4337),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+
+                    // Month switcher pill with sage circular arrows
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isDark) Color(0xFF1D2823) else Color.White)
+                            .border(1.dp, headerBorder, CircleShape)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(if (isDark) ArrowPillDark else ArrowPillLight)
+                                .clickable { sessionViewModel.shiftMonth(-1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Tháng trước", tint = if (isDark) ArrowPillIconDark else ArrowPillIconLight, modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            text = formatMonthLabel(session.currentMonth),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDark) Color(0xFFE5F2EA) else Color(0xFF243B2E),
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(if (isDark) ArrowPillDark else ArrowPillLight)
+                                .clickable { sessionViewModel.shiftMonth(1) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Tháng sau", tint = if (isDark) ArrowPillIconDark else ArrowPillIconLight, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(innerPadding)
-        ) {
-            NavHost(navController = navController, startDestination = MoniiRoute.Calendar.route) {
-                composable(MoniiRoute.Calendar.route) {
-                    CalendarScreen(
-                        isDarkTheme = isDark,
-                        hideAmounts = session.hideAmounts,
-                        onToggleTheme = { sessionViewModel.toggleDarkTheme() },
-                        onToggleHideAmounts = { sessionViewModel.toggleHideAmounts() }
-                    )
-                }
-                composable(MoniiRoute.Bills.route) {
-                    BillsScreen(
-                        isDarkTheme = isDark,
-                        hideAmounts = session.hideAmounts
-                    )
-                }
-                composable(MoniiRoute.Stats.route) {
-                    StatsScreen(
-                        isDarkTheme = isDark,
-                        hideAmounts = session.hideAmounts
-                    )
-                }
-                composable(MoniiRoute.Profile.route) {
-                    ProfileScreen(
-                        isDarkTheme = isDark,
-                        hideAmounts = session.hideAmounts,
-                        onToggleTheme = { sessionViewModel.toggleDarkTheme() },
-                        onToggleHideAmounts = { sessionViewModel.toggleHideAmounts() },
-                        onReplayTour = { sessionViewModel.replayTour() },
-                        onSignOut = { sessionViewModel.signOut() }
-                    )
+
+            // Tab Screens
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                NavHost(navController = navController, startDestination = MoniiRoute.Calendar.route) {
+                    composable(MoniiRoute.Calendar.route) {
+                        CalendarScreen(
+                            currentMonth = session.currentMonth,
+                            selectedDate = session.selectedDate,
+                            isDarkTheme = isDark,
+                            onSelectDate = { sessionViewModel.selectDate(it) },
+                            onOpenDayDetail = { detailDate = it },
+                            onOpenGallery = { showGallerySheet = true },
+                            onOpenBillsTab = { navigateToTab(MoniiRoute.Bills.route) },
+                            viewModel = calendarViewModel,
+                            extrasViewModel = extrasViewModel
+                        )
+                    }
+                    composable(MoniiRoute.Bills.route) {
+                        BillsScreen(
+                            defaultDate = session.selectedDate,
+                            isDarkTheme = isDark
+                        )
+                    }
+                    composable(MoniiRoute.Stats.route) {
+                        StatsScreen(
+                            currentMonth = session.currentMonth,
+                            isDarkTheme = isDark
+                        )
+                    }
+                    composable(MoniiRoute.Profile.route) {
+                        ProfileScreen(
+                            isDarkTheme = isDark,
+                            onToggleTheme = { sessionViewModel.toggleDarkTheme() },
+                            onReplayTour = {
+                                navigateToTab(TOUR_STEPS_LIST[0].route)
+                                sessionViewModel.replayTour()
+                            },
+                            onResetSeeded = {
+                                sessionViewModel.resetToDecember2026()
+                                navigateToTab(MoniiRoute.Calendar.route)
+                            },
+                            onSignOut = { sessionViewModel.signOut() }
+                        )
+                    }
                 }
             }
         }
-    }
 
-    session.activeTourStep?.let { step ->
-        GuidedTourDialog(
-            step = step,
-            totalSteps = SessionViewModel.TOTAL_TOUR_STEPS,
-            onNext = { sessionViewModel.advanceTour() },
-            onSkip = { sessionViewModel.skipTour() }
-        )
+        // Floating Dual Quick-Add Buttons (Camera & Mic) — exact MoniiApp.tsx styling
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 14.dp, bottom = 84.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xFF365443))
+                    .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                    .clickable { addSheetState = session.selectedDate to true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = "Chụp ảnh hóa đơn", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .shadow(8.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(Color(0xFF365443))
+                    .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                    .clickable { showVoiceSheet = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Mic, contentDescription = "Ghi nhanh bằng giọng nói", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+
+        // Floating Pill Bottom Navigation Bar (exact match to MoniiApp.tsx)
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(62.dp)
+                    .shadow(
+                        elevation = if (isDark) 4.dp else 10.dp,
+                        shape = CircleShape,
+                        ambientColor = ForestDeep.copy(alpha = 0.25f),
+                        spotColor = ForestDeep.copy(alpha = 0.25f)
+                    )
+                    .clip(CircleShape)
+                    .background(if (isDark) Color(0xFF19231F).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f))
+                    .border(1.dp, if (isDark) Color(0xFF2B3B33) else Color(0xFFE6EFE6), CircleShape)
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                MoniiRoute.bottomTabs.forEach { tab ->
+                    val selected = currentDest?.hierarchy?.any { it.route == tab.route } == true
+                    val activeBg = if (isDark) ForestNavActiveDark else ForestNavActiveLight
+                    val activeFg = if (isDark) ForestNavActiveTextDark else ForestNavActiveTextLight
+                    val inactiveFg = if (isDark) Color(0xFF8CA296) else Color(0xFF66766E)
+
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .clip(CircleShape)
+                            .background(if (selected) activeBg else Color.Transparent)
+                            .clickable { navigateToTab(tab.route) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(tab.icon, contentDescription = tab.label, tint = if (selected) activeFg else inactiveFg, modifier = Modifier.size(19.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tab.label,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) activeFg else inactiveFg,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        // Bottom Sheets
+        detailDate?.let { date ->
+            val dayTxs = extras.transactions.filter { it.date == date }
+            DayDetailSheet(
+                date = date,
+                transactions = dayTxs,
+                isDarkTheme = isDark,
+                onDismiss = { detailDate = null },
+                onDeleteTx = { id -> calendarViewModel.deleteTransaction(id) },
+                onAddForDay = { targetDate ->
+                    detailDate = null
+                    addSheetState = targetDate to false
+                }
+            )
+        }
+
+        addSheetState?.let { (date, photoMode) ->
+            AddTransactionSheet(
+                defaultDate = date,
+                openPhotoMode = photoMode,
+                isDarkTheme = isDark,
+                onDismiss = { addSheetState = null },
+                onSave = { tx ->
+                    calendarViewModel.addTransaction(tx)
+                    sessionViewModel.selectDate(tx.date)
+                    addSheetState = null
+                }
+            )
+        }
+
+        if (showVoiceSheet) {
+            VoiceEntrySheet(
+                defaultDate = session.selectedDate,
+                isDarkTheme = isDark,
+                onDismiss = { showVoiceSheet = false },
+                onSave = { tx ->
+                    calendarViewModel.addTransaction(tx)
+                    sessionViewModel.selectDate(tx.date)
+                    showVoiceSheet = false
+                }
+            )
+        }
+
+        if (showGallerySheet) {
+            PhotoGallerySheet(
+                monthLabel = formatMonthLabel(session.currentMonth),
+                transactions = extras.transactions,
+                isDarkTheme = isDark,
+                onDismiss = { showGallerySheet = false },
+                onSelectDate = { date ->
+                    showGallerySheet = false
+                    sessionViewModel.selectDate(date)
+                    detailDate = date
+                }
+            )
+        }
+
+        // 5-Step Guided Tour Overlay
+        session.activeTourStep?.let { idx ->
+            GuidedTourOverlay(
+                stepIndex = idx,
+                isDarkTheme = isDark,
+                onPrev = {
+                    val prev = (idx - 1).coerceAtLeast(0)
+                    sessionViewModel.setTourStep(prev)
+                    navigateToTab(TOUR_STEPS_LIST[prev].route)
+                },
+                onNext = {
+                    val next = (idx + 1).coerceAtMost(TOUR_STEPS_LIST.lastIndex)
+                    sessionViewModel.setTourStep(next)
+                    navigateToTab(TOUR_STEPS_LIST[next].route)
+                },
+                onClose = {
+                    sessionViewModel.closeTour()
+                    navigateToTab(MoniiRoute.Calendar.route)
+                }
+            )
+        }
     }
 }

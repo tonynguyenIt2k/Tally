@@ -2,18 +2,16 @@ package com.monii.moneycalendar.presentation.stats
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
-import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.domain.repository.TransactionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import java.time.YearMonth
 import javax.inject.Inject
@@ -25,70 +23,75 @@ data class CategoryBreakdown(
     val percent: Int
 )
 
+data class DayExpenseStat(
+    val dayOfMonth: Int,
+    val amountVnd: Long
+)
+
 data class StatsUiState(
-    val currentMonth: YearMonth = YearMonth.of(2026, 12),
-    val totalIncomeVnd: Long = 0L,
     val totalExpenseVnd: Long = 0L,
-    val netBalanceVnd: Long = 0L,
-    val monthlyLimitVnd: Long = 20_000_000L,
-    val budgetUsagePercent: Int = 0,
+    val totalIncomeVnd: Long = 0L,
+    val avgPerActiveDayVnd: Long = 0L,
+    val savingPercent: Int = 0,
     val categories: List<CategoryBreakdown> = emptyList(),
-    val dailyExpenses: Map<Int, Long> = emptyMap(),
-    val topExpenses: List<Transaction> = emptyList()
+    val topDays: List<DayExpenseStat> = emptyList(),
+    val maxDayVnd: Long = 1L
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class StatsViewModel @Inject constructor(
-    private val transactionRepository: TransactionRepository,
-    private val settingsRepository: SettingsRepository
+    private val transactionRepository: TransactionRepository
 ) : ViewModel() {
 
     private val currentMonth = MutableStateFlow(YearMonth.of(2026, 12))
 
-    val uiState: StateFlow<StatsUiState> = combine(
-        currentMonth,
-        currentMonth.flatMapLatest { transactionRepository.observeByMonth(it) },
-        settingsRepository.observeSettings()
-    ) { month, txs, settings ->
-        val expenses = txs.filter { it.type == TransactionType.EXPENSE }
-        val totalIncome = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountVnd }
-        val totalExpense = expenses.sumOf { it.amountVnd }
-        val usagePct = if (settings.monthlyLimitVnd > 0L) {
-            ((totalExpense.toDouble() / settings.monthlyLimitVnd) * 100.0).roundToInt()
-        } else 0
+    val uiState: StateFlow<StatsUiState> = currentMonth
+        .flatMapLatest { transactionRepository.observeByMonth(it) }
+        .map { txs ->
+            val expenses = txs.filter { it.type == TransactionType.EXPENSE }
+            val totalExpense = expenses.sumOf { it.amountVnd }
+            val totalIncome = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountVnd }
 
-        val categoryBreakdown = expenses
-            .groupBy { it.category }
-            .map { (cat, list) ->
-                val sum = list.sumOf { it.amountVnd }
-                val pct = if (totalExpense > 0L) ((sum.toDouble() / totalExpense) * 100.0).roundToInt() else 0
-                CategoryBreakdown(category = cat, amountVnd = sum, percent = pct)
-            }
-            .sortedByDescending { it.amountVnd }
+            val dayTotals = expenses.groupBy { it.date.dayOfMonth }.mapValues { (_, list) -> list.sumOf { it.amountVnd } }
+            val avgPerDay = if (expenses.isNotEmpty()) totalExpense / maxOf(1, dayTotals.size) else 0L
+            val savingPct = if (totalIncome > 0L) {
+                (((totalIncome - totalExpense).toDouble() / totalIncome) * 100.0).roundToInt().coerceAtLeast(0)
+            } else 0
 
-        val dailyMap = expenses
-            .groupBy { it.date.dayOfMonth }
-            .mapValues { (_, list) -> list.sumOf { it.amountVnd } }
+            val categories = expenses
+                .groupBy { it.category }
+                .map { (cat, list) ->
+                    val sum = list.sumOf { it.amountVnd }
+                    val pct = if (totalExpense > 0L) ((sum.toDouble() / totalExpense) * 100.0).roundToInt() else 0
+                    CategoryBreakdown(category = cat, amountVnd = sum, percent = pct)
+                }
+                .sortedByDescending { it.amountVnd }
 
-        StatsUiState(
-            currentMonth = month,
-            totalIncomeVnd = totalIncome,
-            totalExpenseVnd = totalExpense,
-            netBalanceVnd = totalIncome - totalExpense,
-            monthlyLimitVnd = settings.monthlyLimitVnd,
-            budgetUsagePercent = usagePct,
-            categories = categoryBreakdown,
-            dailyExpenses = dailyMap,
-            topExpenses = expenses.sortedByDescending { it.amountVnd }.take(5)
+            val topDays = dayTotals.entries
+                .map { DayExpenseStat(it.key, it.value) }
+                .sortedByDescending { it.amountVnd }
+                .take(5)
+
+            StatsUiState(
+                totalExpenseVnd = totalExpense,
+                totalIncomeVnd = totalIncome,
+                avgPerActiveDayVnd = avgPerDay,
+                savingPercent = savingPct,
+                categories = categories,
+                topDays = topDays,
+                maxDayVnd = topDays.firstOrNull()?.amountVnd?.coerceAtLeast(1L) ?: 1L
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = StatsUiState()
         )
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = StatsUiState()
-    )
 
-    fun shiftMonth(offset: Long) {
-        currentMonth.value = currentMonth.value.plusMonths(offset)
+    fun setMonth(month: YearMonth) {
+        if (currentMonth.value != month) {
+            currentMonth.value = month
+        }
     }
 }

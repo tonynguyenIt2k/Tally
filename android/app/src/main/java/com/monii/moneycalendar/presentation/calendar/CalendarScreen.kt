@@ -15,286 +15,318 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.DaySpendingSummary
-import com.monii.moneycalendar.domain.model.Transaction
-import com.monii.moneycalendar.domain.model.TransactionType
+import com.monii.moneycalendar.presentation.components.MealPhotoArtwork
+import com.monii.moneycalendar.presentation.components.MoniiMascot
 import com.monii.moneycalendar.presentation.theme.*
-import com.monii.moneycalendar.util.categoryEmoji
 import com.monii.moneycalendar.util.formatCompactVnd
 import com.monii.moneycalendar.util.formatFullDate
-import com.monii.moneycalendar.util.formatMonthLabel
-import com.monii.moneycalendar.util.formatShortDate
-import com.monii.moneycalendar.util.formatSignedVnd
 import com.monii.moneycalendar.util.formatVnd
 import java.time.LocalDate
+import java.time.YearMonth
+import kotlin.math.abs
 
 private val WEEKDAYS_VI = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
 
+enum class BalanceMode {
+    AVAILABLE,
+    REMAINING_BUDGET,
+    NET_SAVING
+}
+
 @Composable
 fun CalendarScreen(
+    currentMonth: YearMonth,
+    selectedDate: LocalDate,
     isDarkTheme: Boolean,
-    hideAmounts: Boolean,
-    onToggleTheme: () -> Unit,
-    onToggleHideAmounts: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit,
+    onOpenDayDetail: (LocalDate) -> Unit,
+    onOpenGallery: () -> Unit,
+    onOpenBillsTab: () -> Unit,
     viewModel: CalendarViewModel = hiltViewModel(),
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val extras by extrasViewModel.extrasState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(currentMonth) {
+        extrasViewModel.setMonth(currentMonth)
+        if (state.currentMonth != currentMonth) {
+            val diff = (currentMonth.year - state.currentMonth.year) * 12L +
+                (currentMonth.monthValue - state.currentMonth.monthValue)
+            viewModel.shiftMonth(diff)
+        }
+    }
+
+    LaunchedEffect(selectedDate) {
+        if (state.selectedDate != selectedDate) {
+            viewModel.selectDate(selectedDate)
+        }
+    }
+
+    var balanceMode by remember { mutableStateOf(BalanceMode.AVAILABLE) }
+    val cycleBalance = {
+        balanceMode = when (balanceMode) {
+            BalanceMode.AVAILABLE -> BalanceMode.REMAINING_BUDGET
+            BalanceMode.REMAINING_BUDGET -> BalanceMode.NET_SAVING
+            BalanceMode.NET_SAVING -> BalanceMode.AVAILABLE
+        }
+    }
+
     val summary = state.summary
     val settings = extras.settings
-
-    LaunchedEffect(state.currentMonth) {
-        extrasViewModel.setMonth(state.currentMonth)
-    }
-
-    var sheetMode by remember { mutableStateOf<QuickAddMode?>(null) }
-    var deleteCandidate by remember { mutableStateOf<Transaction?>(null) }
-
-    val selectedDayTransactions = remember(extras.transactions, state.selectedDate) {
-        extras.transactions.filter { it.date == state.selectedDate }
-    }
-    val selectedDayExpense = remember(selectedDayTransactions) {
-        selectedDayTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountVnd }
-    }
-    val selectedDayIncome = remember(selectedDayTransactions) {
-        selectedDayTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountVnd }
-    }
-
-    val usagePct = summary?.budgetUsagePercent ?: 0
-    val totalExpense = summary?.totalExpenseVnd ?: 0L
     val totalIncome = summary?.totalIncomeVnd ?: 0L
-    val available = summary?.availableBalanceVnd ?: 0L
-    val monthlyLimit = summary?.monthlyLimitVnd ?: settings.monthlyLimitVnd
+    val totalExpense = summary?.totalExpenseVnd ?: 0L
+    val availableBalance = totalIncome - totalExpense
+    val remainingBudget = settings.monthlyLimitVnd - totalExpense
+    val usagePct = summary?.budgetUsagePercent ?: 0
+    val photoCount = summary?.photoCount ?: 0
 
-    val statusText = when {
-        totalExpense == 0L && totalIncome == 0L -> "Chưa có giao dịch tháng này"
-        usagePct >= 100 -> "Đã vượt hạn mức (${usagePct}%). Hãy cân nhắc chi tiêu"
-        usagePct >= 80 -> "Sắp chạm hạn mức · Đã dùng ${usagePct}%"
-        else -> "Đã dùng ${usagePct}% hạn mức · Còn ${formatVnd((monthlyLimit - totalExpense).coerceAtLeast(0L), hideAmounts)}"
+    val (balanceLabel, balanceValue) = when (balanceMode) {
+        BalanceMode.REMAINING_BUDGET -> "HẠN MỨC CÒN LẠI" to remainingBudget
+        BalanceMode.NET_SAVING -> "TIẾT KIỆM THÁNG" to maxOf(0L, availableBalance)
+        BalanceMode.AVAILABLE -> "KHẢ DỤNG THÁNG" to availableBalance
     }
 
-    val expenseAccent = if (isDarkTheme) ExpenseRedDark else ExpenseRed
-    val incomeAccent = if (isDarkTheme) IncomeGreenDark else IncomeGreen
-    val cardBorder = if (isDarkTheme) DarkCardBorder else LightCardBorder
+    val insightText = when {
+        totalExpense == 0L -> "Chưa có chi tiêu trong tháng này. Bắt đầu ghi ngay!"
+        usagePct <= 40 -> "Chi tiêu ở mức vừa phải. Đã dùng hết ${usagePct}% hạn mức..."
+        usagePct <= 75 -> "Cân đối tốt! Đã dùng ${usagePct}% hạn mức tháng này."
+        usagePct <= 100 -> "Sắp chạm hạn mức! Đã dùng ${usagePct}% ngân sách."
+        else -> "Đã vượt hạn mức (${usagePct}%). Hãy rà soát các khoản lớn."
+    }
+
+    val upcomingBills = remember(extras.bills) {
+        extras.bills.filter { !it.isPaid }.sortedBy { it.dueDate }.take(3)
+    }
+
+    val cardBg = MaterialTheme.colorScheme.surface
+    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
+    val subtleBg = if (isDarkTheme) SurfaceSubtleDark else SurfaceSubtleLight
+    val subtleBorder = if (isDarkTheme) HeaderBorderDark else CardBorderLight
+    val expenseColor = if (isDarkTheme) ExpenseRedDark else ExpenseRed
+    val incomeColor = if (isDarkTheme) IncomeGreenDark else IncomeGreen
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Top header bar
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Tally",
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1
-                )
-                Text(
-                    text = "Money Calendar",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-
-            IconButton(
-                onClick = onToggleTheme,
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, cardBorder, CircleShape)
-            ) {
-                Icon(
-                    imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                    contentDescription = "Chuyển giao diện",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, cardBorder, CircleShape)
-                    .padding(horizontal = 4.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { viewModel.shiftMonth(-1) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Tháng trước", modifier = Modifier.size(18.dp))
-                }
-                Text(
-                    text = formatMonthLabel(state.currentMonth),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
-                )
-                IconButton(onClick = { viewModel.shiftMonth(1) }, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = "Tháng sau", modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
-        // Hero Balance Card
+        // Hero Forest Green Balance Card with MoniiMascot
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .shadow(
+                    elevation = if (isDarkTheme) 4.dp else 12.dp,
+                    shape = RoundedCornerShape(26.dp),
+                    ambientColor = ForestDeep.copy(alpha = 0.35f),
+                    spotColor = ForestDeep.copy(alpha = 0.35f)
+                )
                 .clip(RoundedCornerShape(26.dp))
                 .background(
                     Brush.linearGradient(
-                        if (isDarkTheme) listOf(Color(0xFF284838), Color(0xFF1A2F24))
-                        else listOf(Color(0xFF355946), ForestHeroDark)
+                        colors = listOf(ForestHeroStart, ForestMid, ForestDeep)
                     )
                 )
-                .padding(18.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Subtle radial glow top-right
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 24.dp, y = (-24).dp)
+                    .size(140.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF5C896E).copy(alpha = 0.25f))
+            )
+
+            // Mascot overlapping bottom-right inside card
+            MoniiMascot(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 6.dp, y = (-2).dp)
+                    .size(width = 122.dp, height = 116.dp)
+            )
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Text(
-                        text = "KHẢ DỤNG THÁNG",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFEAF5ED),
-                        letterSpacing = 0.6.sp,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                    IconButton(
-                        onClick = onToggleHideAmounts,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = if (hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = "Ẩn/hiện số tiền",
-                            tint = Color.White,
-                            modifier = Modifier.size(17.dp)
+                    Column(modifier = Modifier.weight(1f).padding(end = 96.dp)) {
+                        // Label pill button
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.15f))
+                                .clickable(onClick = cycleBalance)
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = Color(0xFFEBF4EE), modifier = Modifier.size(12.dp))
+                            Text(
+                                text = balanceLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFEBF4EE),
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1
+                            )
+                            Icon(Icons.Rounded.SwapHoriz, contentDescription = null, tint = Color(0xFFEBF4EE).copy(alpha = 0.85f), modifier = Modifier.size(12.dp))
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val formattedNum = formatVnd(abs(balanceValue)).removeSuffix(" ₫")
+                        val prefix = if (balanceValue < 0) "-" else ""
+                        Text(
+                            text = buildAnnotatedString {
+                                withStyle(SpanStyle(fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)) {
+                                    append("$prefix$formattedNum ")
+                                }
+                                withStyle(SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE6F1E9), textDecoration = TextDecoration.Underline)) {
+                                    append("₫")
+                                }
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
 
-                Text(
-                    text = formatVnd(available, hideAmounts),
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    letterSpacing = (-0.5).sp
-                )
-
-                // Budget progress bar
-                val progress = (usagePct / 100f).coerceIn(0f, 1f)
-                val barColor = when {
-                    usagePct >= 100 -> Color(0xFFFCA5A5)
-                    usagePct >= 80 -> Color(0xFFFCD34D)
-                    else -> Color(0xFF9DE3B3)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.18f))
+                            .background(Color.White.copy(alpha = 0.15f))
+                            .clickable(onClick = cycleBalance),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(progress)
-                                .fillMaxHeight()
-                                .clip(CircleShape)
-                                .background(barColor)
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Hạn mức: ${formatVnd(monthlyLimit, hideAmounts)}",
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.8f)
-                        )
-                        Text(
-                            text = "${usagePct}%",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = barColor
-                        )
+                        Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = "Đổi số dư", tint = Color(0xFFE6F1E9), modifier = Modifier.size(17.dp))
                     }
                 }
 
-                Text(
-                    text = statusText,
-                    fontSize = 12.sp,
-                    color = Color(0xFFF0F7F2),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // Translucent Insight pill bar
+                Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xFF13221A).copy(alpha = 0.55f))
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .fillMaxWidth(0.92f)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C2F25).copy(alpha = 0.72f))
+                        .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Rounded.Lightbulb, contentDescription = null, tint = Color(0xFFF6D66E), modifier = Modifier.size(14.dp))
+                    Text(
+                        text = insightText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFFEEF5F0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        // Section header: LỊCH TÀI CHÍNH + 5 Ảnh button
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = FlameCoral, modifier = Modifier.size(17.dp))
+                Text(
+                    text = "LỊCH TÀI CHÍNH",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.9.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (isDarkTheme) Color(0xFF1D2823) else Color.White)
+                    .border(1.dp, if (isDarkTheme) Color(0xFF2E3F36) else Color(0xFFDCE5DC), CircleShape)
+                    .clickable(onClick = onOpenGallery)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2E6245), modifier = Modifier.size(14.dp))
+                Text(
+                    text = "$photoCount Ảnh",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2E6245)
                 )
             }
         }
 
-        // Calendar Card (non-overlapping grid!)
+        // Main Calendar Card
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(26.dp),
+            color = cardBg,
+            shadowElevation = if (isDarkTheme) 0.dp else 4.dp,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, cardBorder, RoundedCornerShape(26.dp))
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                // CHI / THU boxes
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SummaryMiniCard(
+                    SummaryMiniBox(
                         label = "CHI",
-                        value = formatSignedVnd(totalExpense, isIncome = false, hideAmount = hideAmounts),
-                        accent = expenseAccent,
+                        amount = "${if (totalExpense > 0) "-" else ""}${formatVnd(totalExpense)}",
+                        isExpense = true,
+                        accent = expenseColor,
+                        bg = subtleBg,
+                        border = subtleBorder,
                         modifier = Modifier.weight(1f)
                     )
-                    SummaryMiniCard(
+                    SummaryMiniBox(
                         label = "THU",
-                        value = formatSignedVnd(totalIncome, isIncome = true, hideAmount = hideAmounts),
-                        accent = incomeAccent,
+                        amount = "${if (totalIncome > 0) "+" else ""}${formatVnd(totalIncome)}",
+                        isExpense = false,
+                        accent = incomeColor,
+                        bg = subtleBg,
+                        border = subtleBorder,
                         modifier = Modifier.weight(1f)
                     )
                 }
 
+                // Weekday headers
                 Row(modifier = Modifier.fillMaxWidth()) {
                     WEEKDAYS_VI.forEach { day ->
                         Text(
@@ -303,15 +335,16 @@ fun CalendarScreen(
                             textAlign = TextAlign.Center,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF7C8B83)
                         )
                     }
                 }
 
-                val firstDay = state.currentMonth.atDay(1)
+                // 7-column grid (matching exact cells & circular photos!)
+                val firstDay = currentMonth.atDay(1)
                 val leadingBlanks = (firstDay.dayOfWeek.value + 6) % 7
                 val days: List<LocalDate?> = List(leadingBlanks) { null } +
-                    (1..state.currentMonth.lengthOfMonth()).map { state.currentMonth.atDay(it) }
+                    (1..currentMonth.lengthOfMonth()).map { currentMonth.atDay(it) }
                 val weeks = days.chunked(7)
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -323,17 +356,19 @@ fun CalendarScreen(
                             for (col in 0 until 7) {
                                 val date = week.getOrNull(col)
                                 if (date == null) {
-                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(0.95f))
+                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(0.97f))
                                 } else {
-                                    DayCell(
+                                    CalendarDayCell(
                                         date = date,
                                         info = summary?.dailyMap?.get(date),
-                                        isSelected = date == state.selectedDate,
+                                        isSelected = date == selectedDate,
                                         isDarkTheme = isDarkTheme,
                                         lowThreshold = settings.lowThresholdVnd,
                                         highThreshold = settings.highThresholdVnd,
-                                        hideAmounts = hideAmounts,
-                                        onClick = { viewModel.selectDate(date) },
+                                        onClick = {
+                                            onSelectDate(date)
+                                            onOpenDayDetail(date)
+                                        },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -342,202 +377,129 @@ fun CalendarScreen(
                     }
                 }
 
-                // Heatmap legend
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LegendDot(color = if (isDarkTheme) HeatLowDark else SageContainer, label = "< ${formatCompactVnd(settings.lowThresholdVnd)}")
-                    LegendDot(color = if (isDarkTheme) HeatMedDark else PeachMedium, label = "Vừa")
-                    LegendDot(color = if (isDarkTheme) HeatHighDark else RoseHigh, label = "> ${formatCompactVnd(settings.highThresholdVnd)}")
-                    Spacer(modifier = Modifier.weight(1f))
-                    LegendDot(color = if (isDarkTheme) AmberWarningDark else AmberWarning, label = "Hóa đơn")
-                }
-            }
-        }
-
-        // Dedicated Quick-Add Action Row (NEVER overlaps the calendar!)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = { sheetMode = QuickAddMode.MANUAL },
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
-                modifier = Modifier.weight(1.3f)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Ghi mới", fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
-            QuickActionTile(
-                icon = Icons.Rounded.CameraAlt,
-                label = "Chụp HĐ",
-                onClick = { sheetMode = QuickAddMode.CAMERA },
-                borderColor = cardBorder,
-                modifier = Modifier.weight(1f)
-            )
-            QuickActionTile(
-                icon = Icons.Rounded.Mic,
-                label = "Giọng nói",
-                onClick = { sheetMode = QuickAddMode.VOICE },
-                borderColor = cardBorder,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Selected Day Transactions Card
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-        ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                // Legend Row
+                HorizontalDivider(color = if (isDarkTheme) Color(0xFF26342D) else Color(0xFFF0F4F0))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "Ngày ${formatShortDate(state.selectedDate)}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = formatFullDate(state.selectedDate),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (selectedDayIncome > 0L) {
-                            Text(
-                                text = formatSignedVnd(selectedDayIncome, true, hideAmounts),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = incomeAccent
-                            )
-                        }
-                        if (selectedDayExpense > 0L) {
-                            Text(
-                                text = formatSignedVnd(selectedDayExpense, false, hideAmounts),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = expenseAccent
-                            )
-                        }
-                    }
-                }
-
-                if (selectedDayTransactions.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .padding(vertical = 18.dp, horizontal = 14.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "Chưa có giao dịch nào trong ngày này",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { sheetMode = QuickAddMode.MANUAL }) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Thêm giao dịch", fontWeight = FontWeight.Bold)
-                            }
-                            if (extras.transactions.isEmpty()) {
-                                TextButton(onClick = { extrasViewModel.seedSampleData() }) {
-                                    Text("Nạp dữ liệu mẫu", fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        selectedDayTransactions.forEach { tx ->
-                            TransactionRowItem(
-                                tx = tx,
-                                hideAmounts = hideAmounts,
-                                incomeColor = incomeAccent,
-                                expenseColor = expenseAccent,
-                                onDelete = { deleteCandidate = tx }
-                            )
-                        }
-                    }
+                    Text("Mức chi tiêu: ", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (isDarkTheme) Color(0xFF96ABA0) else Color(0xFF6B7A72))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    LegendPill(
+                        dot = Color(0xFF3A7D52),
+                        bg = if (isDarkTheme) Color(0xFF284233) else Color(0xFFDCEBD9),
+                        fg = if (isDarkTheme) Color(0xFFA8DFBA) else Color(0xFF28543A),
+                        text = "<${formatCompactVnd(settings.lowThresholdVnd)}"
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    LegendPill(
+                        dot = Color(0xFFD97706),
+                        bg = if (isDarkTheme) Color(0xFF4F3523) else Color(0xFFFFE6CF),
+                        fg = if (isDarkTheme) Color(0xFFFCD34D) else Color(0xFFB45309),
+                        text = "${formatCompactVnd(settings.lowThresholdVnd)}–${formatCompactVnd(settings.highThresholdVnd)}"
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    LegendPill(
+                        dot = Color(0xFFE11D48),
+                        bg = if (isDarkTheme) Color(0xFF522734) else Color(0xFFFFDDE4),
+                        fg = if (isDarkTheme) Color(0xFFFDA4AF) else Color(0xFFBE123C),
+                        text = ">${formatCompactVnd(settings.highThresholdVnd)}"
+                    )
                 }
             }
         }
 
-        // Bottom spacer so content never sits behind floating bottom bar
-        Spacer(modifier = Modifier.height(6.dp))
-    }
-
-    sheetMode?.let { mode ->
-        TransactionEditorSheet(
-            initialDate = state.selectedDate,
-            initialMode = mode,
-            onDismiss = { sheetMode = null },
-            onSave = { tx ->
-                viewModel.addTransaction(tx)
-                if (tx.date != state.selectedDate) {
-                    viewModel.selectDate(tx.date)
+        // Upcoming Bills Section
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Rounded.EventAvailable, contentDescription = null, tint = BillBlue, modifier = Modifier.size(17.dp))
+                    Text(
+                        text = "HÓA ĐƠN SẮP ĐẾN HẠN",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.9.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-                sheetMode = null
+                Text(
+                    text = "Xem tất cả",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF315441),
+                    modifier = Modifier.clickable(onClick = onOpenBillsTab)
+                )
             }
-        )
-    }
 
-    deleteCandidate?.let { tx ->
-        AlertDialog(
-            onDismissRequest = { deleteCandidate = null },
-            title = { Text("Xóa giao dịch?", fontWeight = FontWeight.Bold) },
-            text = { Text("Bạn muốn xóa \"${tx.title}\" (${formatVnd(tx.amountVnd)})?") },
-            dismissButton = { TextButton(onClick = { deleteCandidate = null }) { Text("Hủy") } },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteTransaction(tx.id)
-                        deleteCandidate = null
-                    }
+            if (upcomingBills.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = cardBg,
+                    modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
                 ) {
-                    Text("Xóa", color = expenseAccent, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Tuyệt vời! Bạn đã thanh toán hết hóa đơn tháng này.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(18.dp)
+                    )
+                }
+            } else {
+                upcomingBills.forEach { bill ->
+                    UpcomingBillRow(
+                        bill = bill,
+                        isDarkTheme = isDarkTheme,
+                        cardBorder = cardBorder,
+                        onMarkPaid = { extrasViewModel.toggleBillPaid(bill) }
+                    )
                 }
             }
-        )
+        }
     }
 }
 
 @Composable
-private fun SummaryMiniCard(
+private fun SummaryMiniBox(
     label: String,
-    value: String,
+    amount: String,
+    isExpense: Boolean,
     accent: Color,
+    bg: Color,
+    border: Color,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(18.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
-        Text(text = label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent, letterSpacing = 0.5.sp)
-        Spacer(modifier = Modifier.height(3.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Icon(
+                imageVector = if (isExpense) Icons.Rounded.NorthEast else Icons.Rounded.SouthWest,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = value,
-            fontSize = 14.sp,
+            text = amount,
+            fontSize = 15.sp,
             fontWeight = FontWeight.ExtraBold,
             color = accent,
             maxLines = 1,
@@ -547,199 +509,205 @@ private fun SummaryMiniCard(
 }
 
 @Composable
-private fun DayCell(
+private fun CalendarDayCell(
     date: LocalDate,
     info: DaySpendingSummary?,
     isSelected: Boolean,
     isDarkTheme: Boolean,
     lowThreshold: Long,
     highThreshold: Long,
-    hideAmounts: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val expense = info?.expenseVnd ?: 0L
-    val income = info?.incomeVnd ?: 0L
-    val bgColor = when {
-        expense == 0L -> MaterialTheme.colorScheme.surfaceVariant
-        expense < lowThreshold -> if (isDarkTheme) HeatLowDark else SageContainer
-        expense <= highThreshold -> if (isDarkTheme) HeatMedDark else PeachMedium
-        else -> if (isDarkTheme) HeatHighDark else RoseHigh
+    val hasPhoto = !info?.photoUri.isNullOrBlank()
+    val isLow = expense > 0L && expense < lowThreshold
+    val isMid = expense >= lowThreshold && expense <= highThreshold
+    val isHigh = expense > highThreshold
+    val compact = if (expense > 0L) formatCompactVnd(expense) else ""
+
+    val cellBg = when {
+        hasPhoto -> Color.Transparent
+        isLow -> if (isDarkTheme) HeatLowDark else HeatLowLight
+        isMid -> if (isDarkTheme) HeatMidDark else HeatMidLight
+        isHigh -> if (isDarkTheme) HeatHighDark else HeatHighLight
+        else -> if (isDarkTheme) CellEmptyDark else CellEmptyLight
     }
-    val textColor = when {
-        isDarkTheme -> Color(0xFFEBF4EE)
-        else -> Color(0xFF1A2D23)
+    val dayTextColor = when {
+        hasPhoto -> Color.White
+        isLow -> if (isDarkTheme) HeatLowTextDark else HeatLowTextLight
+        isMid -> if (isDarkTheme) HeatMidTextDark else HeatMidTextLight
+        isHigh -> if (isDarkTheme) HeatHighTextDark else HeatHighTextLight
+        else -> if (isDarkTheme) CellEmptyTextDark else CellEmptyTextLight
     }
-    val amountColor = when {
-        expense > highThreshold -> if (isDarkTheme) Color(0xFFFFB4C4) else Color(0xFF9F1239)
-        expense >= lowThreshold -> if (isDarkTheme) Color(0xFFFCD9A8) else Color(0xFF9A3412)
-        else -> if (isDarkTheme) Color(0xFF9AE6B4) else ForestPrimary
+    val badgeTextColor = when {
+        hasPhoto -> Color(0xFF1E3B2B)
+        isHigh -> if (isDarkTheme) HeatHighBadgeDark else HeatHighBadgeLight
+        isMid -> if (isDarkTheme) HeatMidBadgeDark else HeatMidBadgeLight
+        else -> if (isDarkTheme) HeatLowBadgeDark else HeatLowBadgeLight
     }
+    val shape = if (hasPhoto) CircleShape else RoundedCornerShape(13.dp)
+    val ringColor = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2C4A3B)
 
     Box(
         modifier = modifier
-            .aspectRatio(0.95f)
-            .clip(RoundedCornerShape(12.dp))
-            .background(bgColor)
-            .border(
-                width = if (isSelected) 2.dp else 1.dp,
-                color = if (isSelected) MaterialTheme.colorScheme.primary
-                else if (isDarkTheme) Color.White.copy(alpha = 0.06f)
-                else Color.Black.copy(alpha = 0.03f),
-                shape = RoundedCornerShape(12.dp)
+            .aspectRatio(0.97f)
+            .then(
+                if (isSelected) Modifier
+                    .border(2.5.dp, ringColor, shape)
+                    .padding(2.dp)
+                else Modifier
             )
+            .clip(shape)
+            .background(cellBg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 3.dp, vertical = 4.dp)
     ) {
-        Text(
-            text = date.dayOfMonth.toString(),
-            fontSize = 11.sp,
-            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
-            color = textColor,
-            modifier = Modifier.align(
-                if (expense > 0L || income > 0L) Alignment.TopStart else Alignment.Center
+        if (hasPhoto) {
+            MealPhotoArtwork(
+                photoUri = info?.photoUri,
+                contentDescription = "Ảnh ngày ${date.dayOfMonth}",
+                modifier = Modifier.fillMaxSize()
             )
-        )
-
-        if (info?.hasBill == true) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Black.copy(alpha = 0.15f), Color.Black.copy(alpha = 0.55f))
+                        )
+                    )
+            )
+            Text(
+                text = date.dayOfMonth.toString(),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 6.dp, bottom = 4.dp)
+            )
+            if (compact.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 3.dp, end = 2.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.95f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(compact, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E3B2B), maxLines = 1)
+                }
+            }
+        } else if (expense > 0L) {
+            Row(
+                modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .clip(CircleShape)
-                    .background(if (isDarkTheme) AmberWarningDark else AmberWarning)
-            )
-        }
-
-        if (expense > 0L && !hideAmounts) {
-            Text(
-                text = formatCompactVnd(expense),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = amountColor,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        } else if (income > 0L && !hideAmounts) {
-            Text(
-                text = "+${formatCompactVnd(income)}",
-                fontSize = 8.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isDarkTheme) IncomeGreenDark else IncomeGreen,
-                maxLines = 1,
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        }
-    }
-}
-
-@Composable
-private fun LegendDot(color: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
-        Text(label, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun QuickActionTile(
-    icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    borderColor: Color,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = modifier
-            .border(1.dp, borderColor, RoundedCornerShape(16.dp))
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun TransactionRowItem(
-    tx: Transaction,
-    hideAmounts: Boolean,
-    incomeColor: Color,
-    expenseColor: Color,
-    onDelete: () -> Unit
-) {
-    val isIncome = tx.type == TransactionType.INCOME
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(categoryEmoji(tx.category), fontSize = 18.sp)
-        }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = tx.title,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val subtitle = buildString {
-                append(tx.category.labelVi)
-                if (!tx.note.isNullOrBlank()) append(" · ${tx.note}")
-                if (!tx.photoUri.isNullOrBlank()) append(" · 📎")
+                    .padding(top = 3.dp, end = 3.dp, start = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (info?.hasBill == true) {
+                    Box(
+                        modifier = Modifier
+                            .size(13.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(if (isDarkTheme) BillChipBgDark else BillChipBgLight),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Description,
+                            contentDescription = "Hóa đơn",
+                            tint = if (isDarkTheme) BillChipIconDark else BillChipIconLight,
+                            modifier = Modifier.size(9.dp)
+                        )
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isDarkTheme) Color(0xFF131C18).copy(alpha = 0.9f) else Color.White.copy(alpha = 0.95f))
+                        .padding(horizontal = 4.dp, vertical = 1.dp)
+                ) {
+                    Text(compact, fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = badgeTextColor, maxLines = 1)
+                }
             }
             Text(
-                text = subtitle,
+                text = date.dayOfMonth.toString(),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = dayTextColor,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 4.dp)
+            )
+        } else {
+            Text(
+                text = date.dayOfMonth.toString(),
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                fontWeight = FontWeight.SemiBold,
+                color = dayTextColor,
+                modifier = Modifier.align(Alignment.Center)
             )
         }
+    }
+}
 
-        Text(
-            text = formatSignedVnd(tx.amountVnd, isIncome, hideAmounts),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = if (isIncome) incomeColor else expenseColor
-        )
+@Composable
+private fun LegendPill(dot: Color, bg: Color, fg: Color, text: String) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(dot))
+        Text(text, fontSize = 9.5.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1)
+    }
+}
 
-        IconButton(onClick = onDelete, modifier = Modifier.size(30.dp)) {
-            Icon(
-                Icons.Rounded.DeleteOutline,
-                contentDescription = "Xóa",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
+@Composable
+private fun UpcomingBillRow(
+    bill: Bill,
+    isDarkTheme: Boolean,
+    cardBorder: Color,
+    onMarkPaid: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                Text(bill.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    text = "Hạn ${formatFullDate(bill.dueDate)} · ${bill.category.labelVi}",
+                    fontSize = 11.sp,
+                    color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(formatVnd(bill.amountVnd), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, if (isDarkTheme) Color(0xFF34463D) else Color(0xFFD4DFD5), CircleShape)
+                        .clickable(onClick = onMarkPaid),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Check,
+                        contentDescription = "Đánh dấu đã trả",
+                        tint = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF315441),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }

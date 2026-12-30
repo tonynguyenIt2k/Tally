@@ -5,12 +5,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -31,7 +30,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.presentation.theme.*
-import com.monii.moneycalendar.util.categoryEmoji
 import com.monii.moneycalendar.util.formatFullDate
 import com.monii.moneycalendar.util.formatVnd
 import java.time.LocalDate
@@ -45,399 +43,320 @@ private enum class BillFilter(val label: String) {
 
 @Composable
 fun BillsScreen(
+    defaultDate: LocalDate,
     isDarkTheme: Boolean,
-    hideAmounts: Boolean,
     viewModel: BillsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var filter by remember { mutableStateOf(BillFilter.ALL) }
-    var showAddSheet by remember { mutableStateOf(false) }
-    var deleteCandidate by remember { mutableStateOf<Bill?>(null) }
+    var showForm by remember { mutableStateOf(false) }
 
-    val cardBorder = if (isDarkTheme) DarkCardBorder else LightCardBorder
-    val expenseAccent = if (isDarkTheme) ExpenseRedDark else ExpenseRed
-    val incomeAccent = if (isDarkTheme) IncomeGreenDark else IncomeGreen
-    val amberAccent = if (isDarkTheme) AmberWarningDark else AmberWarning
-
-    val filteredBills = remember(state.bills, filter) {
-        when (filter) {
-            BillFilter.ALL -> state.bills
-            BillFilter.UNPAID -> state.bills.filter { !it.isPaid }
-            BillFilter.PAID -> state.bills.filter { it.isPaid }
-        }
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text("Hóa đơn & Định kỳ", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
-                    Text("Quản lý lịch thanh toán hàng tháng", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Button(
-                    onClick = { showAddSheet = true },
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Thêm", fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        Brush.linearGradient(
-                            if (isDarkTheme) listOf(Color(0xFF284838), Color(0xFF1A2F24))
-                            else listOf(Color(0xFF355946), ForestHeroDark)
-                        )
-                    )
-                    .padding(18.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("CẦN THANH TOÁN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD6EDE0), letterSpacing = 0.6.sp)
-                        Text(formatVnd(state.totalUnpaidVnd, hideAmounts), fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                        Text("${state.unpaidCount} hóa đơn đang chờ", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f))
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color.White.copy(alpha = 0.14f)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            Text("ĐÃ TRẢ", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFA7F3D0))
-                            Text(formatVnd(state.totalPaidVnd, hideAmounts), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BillFilter.values().forEach { itemFilter ->
-                    FilterChip(
-                        selected = filter == itemFilter,
-                        onClick = { filter = itemFilter },
-                        label = { Text(itemFilter.label, fontWeight = FontWeight.Bold) }
-                    )
-                }
-            }
-        }
-
-        if (filteredBills.isEmpty()) {
-            item {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Rounded.ReceiptLong, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(40.dp))
-                        Text("Chưa có hóa đơn nào", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Thêm tiền nhà, điện, nước hoặc Internet để nhắc lịch đúng hạn.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Button(onClick = { showAddSheet = true }, shape = RoundedCornerShape(14.dp)) {
-                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Thêm hóa đơn đầu tiên")
-                        }
-                    }
-                }
-            }
-        } else {
-            items(filteredBills, key = { it.id }) { bill ->
-                BillCard(
-                    bill = bill,
-                    hideAmounts = hideAmounts,
-                    cardBorder = cardBorder,
-                    incomeColor = incomeAccent,
-                    expenseColor = expenseAccent,
-                    amberColor = amberAccent,
-                    onTogglePaid = { viewModel.togglePaid(bill, logAsTransaction = true) },
-                    onDelete = { deleteCandidate = bill }
-                )
-            }
-        }
-    }
-
-    if (showAddSheet) {
-        AddBillSheet(
-            onDismiss = { showAddSheet = false },
-            onSave = { bill ->
-                viewModel.addBill(bill)
-                showAddSheet = false
-            }
-        )
-    }
-
-    deleteCandidate?.let { bill ->
-        AlertDialog(
-            onDismissRequest = { deleteCandidate = null },
-            title = { Text("Xóa hóa đơn?", fontWeight = FontWeight.Bold) },
-            text = { Text("Bạn có chắc muốn xóa \"${bill.title}\"?") },
-            dismissButton = { TextButton(onClick = { deleteCandidate = null }) { Text("Hủy") } },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        viewModel.deleteBill(bill.id)
-                        deleteCandidate = null
-                    }
-                ) {
-                    Text("Xóa", color = expenseAccent, fontWeight = FontWeight.Bold)
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun BillCard(
-    bill: Bill,
-    hideAmounts: Boolean,
-    cardBorder: Color,
-    incomeColor: Color,
-    expenseColor: Color,
-    amberColor: Color,
-    onTogglePaid: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(if (bill.isPaid) incomeColor else MaterialTheme.colorScheme.surfaceVariant)
-                    .border(2.dp, if (bill.isPaid) incomeColor else MaterialTheme.colorScheme.outline, CircleShape)
-                    .clickable(onClick = onTogglePaid),
-                contentAlignment = Alignment.Center
-            ) {
-                if (bill.isPaid) {
-                    Icon(Icons.Rounded.Check, contentDescription = "Đã trả", tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = "${categoryEmoji(bill.category)} ${bill.title}",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    textDecoration = if (bill.isPaid) TextDecoration.LineThrough else TextDecoration.None,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "Hạn: ${formatFullDate(bill.dueDate)}",
-                        fontSize = 11.sp,
-                        color = if (bill.isPaid) MaterialTheme.colorScheme.onSurfaceVariant else amberColor,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    if (bill.recurringMonthly) {
-                        Text(
-                            text = "· Hàng tháng",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (!bill.note.isNullOrBlank()) {
-                    Text(bill.note, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = formatVnd(bill.amountVnd, hideAmounts),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = if (bill.isPaid) incomeColor else expenseColor
-                )
-                Text(
-                    text = if (bill.isPaid) "Đã thanh toán" else "Chạm ô để trả",
-                    fontSize = 10.sp,
-                    color = if (bill.isPaid) incomeColor else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AddBillSheet(
-    onDismiss: () -> Unit,
-    onSave: (Bill) -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember { mutableStateOf("") }
     var amountText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var dueDate by remember { mutableStateOf(LocalDate.of(2026, 12, 31)) }
+    var dueDate by remember(defaultDate) { mutableStateOf(defaultDate) }
     var category by remember { mutableStateOf(TransactionCategory.HOUSING) }
     var recurring by remember { mutableStateOf(true) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
+    val filteredBills = remember(state.bills, filter) {
+        state.bills.filter {
+            when (filter) {
+                BillFilter.ALL -> true
+                BillFilter.UNPAID -> !it.isPaid
+                BillFilter.PAID -> it.isPaid
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        // Summary Gradient Card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(Brush.linearGradient(listOf(ForestHeroStart, ForestDeep)))
+                .padding(16.dp)
         ) {
-            Text("Thêm hóa đơn mới", style = MaterialTheme.typography.titleLarge)
-
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                label = { Text("Tên hóa đơn") },
-                placeholder = { Text("VD: Tiền điện, Internet, Tiền nhà") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            OutlinedTextField(
-                value = amountText,
-                onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                label = { Text("Số tiền (₫)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { dueDate = dueDate.minusDays(1) }) {
-                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "Ngày trước")
-                    }
-                    Text("Hạn: ${formatFullDate(dueDate)}", style = MaterialTheme.typography.titleMedium)
-                    IconButton(onClick = { dueDate = dueDate.plusDays(1) }) {
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Ngày sau")
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf(
-                    TransactionCategory.HOUSING,
-                    TransactionCategory.HEALTH,
-                    TransactionCategory.ENTERTAINMENT,
-                    TransactionCategory.TRANSPORT,
-                    TransactionCategory.OTHER
-                ).forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text("${categoryEmoji(cat)} ${cat.labelVi}") }
-                    )
-                }
-            }
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Lặp lại hàng tháng", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                Switch(checked = recurring, onCheckedChange = { recurring = it })
-            }
-
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text("Ghi chú (tùy chọn)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (!errorMsg.isNullOrBlank()) {
-                Text(errorMsg ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            }
-
-            Button(
-                onClick = {
-                    val amount = amountText.toLongOrNull() ?: 0L
-                    if (title.isBlank()) {
-                        errorMsg = "Vui lòng nhập tên hóa đơn."
-                        return@Button
-                    }
-                    if (amount <= 0L) {
-                        errorMsg = "Vui lòng nhập số tiền hợp lệ."
-                        return@Button
-                    }
-                    onSave(
-                        Bill(
-                            id = UUID.randomUUID().toString(),
-                            title = title.trim(),
-                            amountVnd = amount,
-                            dueDate = dueDate,
-                            category = category,
-                            recurringMonthly = recurring,
-                            isPaid = false,
-                            note = note.trim().ifBlank { null }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "CẦN THANH TOÁN (${state.unpaidCount})",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp,
+                        color = Color(0xFFCFE3D5)
                     )
-                },
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp)
+                    Text(
+                        text = formatVnd(state.totalUnpaidVnd),
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = "Đã trả trong kỳ: ${formatVnd(state.totalPaidVnd)}",
+                        fontSize = 11.sp,
+                        color = Color(0xFFBBD2C3)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .clickable { showForm = !showForm }
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = ForestDeep, modifier = Modifier.size(16.dp))
+                    Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ForestDeep)
+                }
+            }
+        }
+
+        // Inline Add Bill Form
+        if (showForm) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, if (isDarkTheme) Color(0xFF2B3A33) else Color(0xFFE2EAE3), RoundedCornerShape(22.dp))
             ) {
-                Text("Lưu hóa đơn", fontWeight = FontWeight.Bold)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Hóa đơn mới", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("Tên hóa đơn (VD: Tiền điện, Internet...)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = amountText,
+                            onValueChange = { amountText = it.filter { c -> c.isDigit() } },
+                            label = { Text("Số tiền (VND)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.weight(1f).padding(top = 8.dp).height(54.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                IconButton(onClick = { dueDate = dueDate.minusDays(1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.ChevronLeft, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                                Text("${dueDate.dayOfMonth}/${dueDate.monthValue}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                IconButton(onClick = { dueDate = dueDate.plusDays(1) }, modifier = Modifier.size(28.dp)) {
+                                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            TransactionCategory.HOUSING,
+                            TransactionCategory.ENTERTAINMENT,
+                            TransactionCategory.HEALTH,
+                            TransactionCategory.TRANSPORT,
+                            TransactionCategory.OTHER
+                        ).forEach { cat ->
+                            val active = category == cat
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (active) ForestPrimary else if (isDarkTheme) Color(0xFF23302A) else Color(0xFFEEF3EE))
+                                    .clickable { category = cat }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp)
+                            ) {
+                                Text(cat.labelVi, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Checkbox(checked = recurring, onCheckedChange = { recurring = it })
+                            Text("Hàng tháng", fontSize = 12.5.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { showForm = false }) { Text("Hủy") }
+                            Button(
+                                onClick = {
+                                    val numeric = amountText.toLongOrNull() ?: 0L
+                                    if (title.isNotBlank() && numeric > 0L) {
+                                        viewModel.addBill(
+                                            Bill(
+                                                id = "bill-${UUID.randomUUID()}",
+                                                title = title.trim(),
+                                                amountVnd = numeric,
+                                                dueDate = dueDate,
+                                                category = category,
+                                                recurringMonthly = recurring,
+                                                isPaid = false,
+                                                note = if (recurring) "Định kỳ hàng tháng" else "Thanh toán một lần"
+                                            )
+                                        )
+                                        title = ""
+                                        amountText = ""
+                                        showForm = false
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("Lưu hóa đơn", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Segmented Filter Bar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (isDarkTheme) Color(0xFF1A2420) else Color(0xFFEBF1EB))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            BillFilter.entries.forEach { itemFilter ->
+                val active = filter == itemFilter
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) (if (isDarkTheme) Color(0xFF293A32) else Color.White) else Color.Transparent)
+                        .clickable { filter = itemFilter }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = itemFilter.label,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) (if (isDarkTheme) Color(0xFFE5F2EA) else Color(0xFF244032))
+                        else (if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF6A7D73))
+                    )
+                }
+            }
+        }
+
+        // Bill Cards
+        if (filteredBills.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+            ) {
+                Text(
+                    text = "Không có hóa đơn nào trong mục này.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF73847B),
+                    modifier = Modifier.padding(28.dp)
+                )
+            }
+        } else {
+            filteredBills.forEach { bill ->
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = if (bill.isPaid) 0.72f else 1f),
+                    modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (bill.isPaid) Color(0xFF2E6245)
+                                    else if (isDarkTheme) Color(0xFF24322B) else Color(0xFFF0F5F0)
+                                )
+                                .clickable { viewModel.togglePaid(bill, logAsTransaction = true) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Rounded.Check,
+                                contentDescription = if (bill.isPaid) "Đánh dấu chưa trả" else "Đánh dấu đã trả",
+                                tint = if (bill.isPaid) Color.White else if (isDarkTheme) Color(0xFF98AEA2) else Color(0xFF5C7366),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = bill.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                textDecoration = if (bill.isPaid) TextDecoration.LineThrough else TextDecoration.None,
+                                color = if (bill.isPaid) (if (isDarkTheme) Color(0xFF869B90) else Color(0xFF6D7E75))
+                                else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Rounded.DateRange, contentDescription = null, modifier = Modifier.size(12.dp), tint = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B))
+                                Text(
+                                    text = "${formatFullDate(bill.dueDate)} · ${bill.category.labelVi}",
+                                    fontSize = 11.sp,
+                                    color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (bill.recurringMonthly) {
+                                    Icon(Icons.Rounded.Refresh, contentDescription = "Định kỳ", modifier = Modifier.size(12.dp), tint = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B))
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = formatVnd(bill.amountVnd),
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        IconButton(onClick = { viewModel.deleteBill(bill.id) }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = Color(0xFF9AA8A0), modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
             }
         }
     }

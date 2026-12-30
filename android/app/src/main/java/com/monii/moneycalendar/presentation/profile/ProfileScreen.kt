@@ -21,52 +21,56 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.formatVnd
+import kotlinx.coroutines.delay
 
 @Composable
 fun ProfileScreen(
     isDarkTheme: Boolean,
-    hideAmounts: Boolean,
     onToggleTheme: () -> Unit,
-    onToggleHideAmounts: () -> Unit,
     onReplayTour: () -> Unit,
+    onResetSeeded: () -> Unit,
     onSignOut: () -> Unit,
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var showBudgetDialog by remember { mutableStateOf(false) }
-    var showClearConfirm by remember { mutableStateOf(false) }
+    var name by remember(state.settings.userName) { mutableStateOf(state.settings.userName) }
+    var limit by remember(state.settings.monthlyLimitVnd) { mutableStateOf(state.settings.monthlyLimitVnd.toString()) }
+    var low by remember(state.settings.lowThresholdVnd) { mutableStateOf(state.settings.lowThresholdVnd.toString()) }
+    var high by remember(state.settings.highThresholdVnd) { mutableStateOf(state.settings.highThresholdVnd.toString()) }
+    var savedFlash by remember { mutableStateOf(false) }
 
-    val cardBorder = if (isDarkTheme) DarkCardBorder else LightCardBorder
-    val expenseAccent = if (isDarkTheme) ExpenseRedDark else ExpenseRed
+    LaunchedEffect(savedFlash) {
+        if (savedFlash) {
+            delay(1_800L)
+            savedFlash = false
+        }
+    }
+
+    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Cá nhân & Cài đặt", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.onBackground)
-
-        // User card
+        // User Summary Gradient Card
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.linearGradient(
-                        if (isDarkTheme) listOf(Color(0xFF284838), Color(0xFF1A2F24))
-                        else listOf(Color(0xFF355946), ForestHeroDark)
-                    )
-                )
-                .padding(18.dp)
+                .background(Brush.linearGradient(listOf(ForestHeroStart, ForestDeep)))
+                .padding(16.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -74,302 +78,191 @@ fun ProfileScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.2f)),
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFFE9F3E9)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = state.userName.take(1).uppercase(),
-                        fontSize = 22.sp,
+                        text = state.userName.take(2).uppercase(),
+                        fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color.White
+                        color = ForestDeep
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(state.userName, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text(state.userName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = if (state.userEmail.isNotBlank()) state.userEmail else "Chế độ dùng thử offline",
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = 0.8f)
+                        text = if (state.userEmail.isNotBlank()) state.userEmail else "Chế độ Offline (Dữ liệu mẫu)",
+                        fontSize = 10.5.sp,
+                        color = Color(0xFFB8D2C0),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (state.isGuestMode) "Khách · Lưu trên thiết bị" else "Hồ sơ cục bộ · Room DB",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFA7F3D0),
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                        text = "Hạn mức: ${formatVnd(state.settings.monthlyLimitVnd)} / tháng",
+                        fontSize = 10.5.sp,
+                        color = Color(0xFFCDE0D2)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.15f))
+                        .clickable(onClick = onToggleTheme),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        contentDescription = "Đổi giao diện",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
         }
 
-        if (!state.statusMessage.isNullOrBlank()) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.primaryContainer
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        // Budget & Threshold Settings Form Card
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Cài đặt hạn mức & màu lịch", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Tên hiển thị") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = limit,
+                    onValueChange = { limit = it.filter { c -> c.isDigit() } },
+                    label = { Text("Hạn mức chi tiêu tháng (VND)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = low,
+                        onValueChange = { low = it.filter { c -> c.isDigit() } },
+                        label = { Text("Ngưỡng thấp (<)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = high,
+                        onValueChange = { high = it.filter { c -> c.isDigit() } },
+                        label = { Text("Ngưỡng cao (>)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        viewModel.saveSettings(
+                            name = name,
+                            limitVnd = limit.toLongOrNull() ?: state.settings.monthlyLimitVnd,
+                            lowVnd = low.toLongOrNull() ?: state.settings.lowThresholdVnd,
+                            highVnd = high.toLongOrNull() ?: state.settings.highThresholdVnd
+                        )
+                        savedFlash = true
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp)
                 ) {
-                    Text(state.statusMessage ?: "", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    IconButton(onClick = { viewModel.clearMessage() }, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(16.dp))
-                    }
+                    Icon(if (savedFlash) Icons.Rounded.CheckCircle else Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (savedFlash) "Đã lưu cài đặt" else "Lưu thay đổi", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
 
-        // Budget Summary
+        // Data & Sync Actions Card
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(22.dp))
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
         ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Ngân sách & Ngưỡng màu", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = { showBudgetDialog = true }) {
-                        Text("Chỉnh sửa", fontWeight = FontWeight.Bold)
-                    }
+                    Text("Lưu cục bộ (Offline · Room DB)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Sẵn sàng", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                 }
-                InfoRow("Hạn mức tháng", formatVnd(state.settings.monthlyLimitVnd, hideAmounts))
-                InfoRow("Ngưỡng chi thấp (xanh)", formatVnd(state.settings.lowThresholdVnd, hideAmounts))
-                InfoRow("Ngưỡng chi cao (hồng)", formatVnd(state.settings.highThresholdVnd, hideAmounts))
-            }
-        }
 
-        // Preferences
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-        ) {
-            Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                ToggleSettingRow(
-                    icon = if (isDarkTheme) Icons.Rounded.DarkMode else Icons.Rounded.LightMode,
-                    title = "Giao diện tối",
-                    subtitle = if (isDarkTheme) "Đang bật chế độ tối dịu mắt" else "Đang dùng giao diện sáng Sage",
-                    checked = isDarkTheme,
-                    onCheckedChange = { onToggleTheme() }
-                )
-                HorizontalDivider(color = cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
-                ToggleSettingRow(
-                    icon = if (hideAmounts) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    title = "Ẩn số tiền",
-                    subtitle = "Che số dư khi dùng nơi công cộng",
-                    checked = hideAmounts,
-                    onCheckedChange = { onToggleHideAmounts() }
-                )
-            }
-        }
-
-        // Actions
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(22.dp))
-        ) {
-            Column(modifier = Modifier.padding(vertical = 6.dp)) {
-                ActionSettingRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    title = "Nạp dữ liệu mẫu tháng 12/2026",
-                    subtitle = "Thêm 14 giao dịch và 4 hóa đơn minh họa",
-                    onClick = { viewModel.loadSampleData() }
-                )
-                HorizontalDivider(color = cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
-                ActionSettingRow(
+                ProfileActionPill(
+                    label = "Xem lại hướng dẫn sử dụng",
                     icon = Icons.Rounded.HelpOutline,
-                    title = "Xem lại hướng dẫn sử dụng",
-                    subtitle = "Mở tour 4 bước giới thiệu các tính năng",
+                    bg = if (isDarkTheme) Color(0xFF222D28) else Color(0xFFF6F8F7),
+                    fg = if (isDarkTheme) Color(0xFFD5E4DB) else Color(0xFF31443A),
                     onClick = onReplayTour
                 )
-                HorizontalDivider(color = cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
-                ActionSettingRow(
-                    icon = Icons.Rounded.DeleteSweep,
-                    title = "Xóa toàn bộ dữ liệu",
-                    subtitle = "Xóa sạch giao dịch và hóa đơn trên máy",
-                    tint = expenseAccent,
-                    onClick = { showClearConfirm = true }
-                )
-                HorizontalDivider(color = cardBorder, modifier = Modifier.padding(horizontal = 16.dp))
-                ActionSettingRow(
-                    icon = Icons.Rounded.Logout,
-                    title = "Đăng xuất",
-                    subtitle = "Quay lại màn hình đăng nhập",
-                    tint = expenseAccent,
-                    onClick = onSignOut
-                )
-            }
-        }
 
-        Text(
-            text = "Tally Money Calendar · Offline-First Room DB",
-            fontSize = 11.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 8.dp)
-        )
-    }
-
-    if (showBudgetDialog) {
-        BudgetEditDialog(
-            initialName = state.userName,
-            initialLimit = state.settings.monthlyLimitVnd,
-            initialLow = state.settings.lowThresholdVnd,
-            initialHigh = state.settings.highThresholdVnd,
-            onDismiss = { showBudgetDialog = false },
-            onSave = { name, limit, low, high ->
-                viewModel.saveSettings(name, limit, low, high)
-                showBudgetDialog = false
-            }
-        )
-    }
-
-    if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("Xóa toàn bộ dữ liệu?", fontWeight = FontWeight.Bold) },
-            text = { Text("Thao tác này sẽ xóa tất cả giao dịch và hóa đơn đang lưu trên thiết bị.") },
-            dismissButton = { TextButton(onClick = { showClearConfirm = false }) { Text("Hủy") } },
-            confirmButton = {
-                TextButton(
+                ProfileActionPill(
+                    label = "Khôi phục dữ liệu mẫu tháng 12/2026",
+                    icon = Icons.Rounded.RestartAlt,
+                    bg = if (isDarkTheme) Color(0xFF352124) else Color(0xFFFDF4F4),
+                    fg = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
                     onClick = {
-                        viewModel.clearAllData()
-                        showClearConfirm = false
+                        viewModel.loadSampleData()
+                        onResetSeeded()
                     }
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, if (isDarkTheme) Color(0xFF2E3F36) else Color(0xFFDCE5DC), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onSignOut)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Xóa sạch", color = expenseAccent, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Đăng xuất & quay lại giới thiệu",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isDarkTheme) Color(0xFFB4C8BC) else Color(0xFF4C5F55)
+                    )
+                    Icon(Icons.Rounded.Logout, contentDescription = null, tint = if (isDarkTheme) Color(0xFFB4C8BC) else Color(0xFF4C5F55), modifier = Modifier.size(18.dp))
                 }
             }
-        )
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
-@Composable
-private fun ToggleSettingRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
 @Composable
-private fun ActionSettingRow(
+private fun ProfileActionPill(
+    label: String,
     icon: ImageVector,
-    title: String,
-    subtitle: String,
-    tint: Color = MaterialTheme.colorScheme.primary,
+    bg: Color,
+    fg: Color,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, contentDescription = null, tint = tint)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (tint == MaterialTheme.colorScheme.primary) MaterialTheme.colorScheme.onSurface else tint)
-            Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = fg)
+        Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(18.dp))
     }
-}
-
-@Composable
-private fun BudgetEditDialog(
-    initialName: String,
-    initialLimit: Long,
-    initialLow: Long,
-    initialHigh: Long,
-    onDismiss: () -> Unit,
-    onSave: (String, Long, Long, Long) -> Unit
-) {
-    var name by remember { mutableStateOf(initialName) }
-    var limit by remember { mutableStateOf(initialLimit.toString()) }
-    var low by remember { mutableStateOf(initialLow.toString()) }
-    var high by remember { mutableStateOf(initialHigh.toString()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Cấu hình ngân sách", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Tên hiển thị") }, singleLine = true)
-                OutlinedTextField(
-                    value = limit,
-                    onValueChange = { limit = it.filter { c -> c.isDigit() } },
-                    label = { Text("Hạn mức tháng (₫)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = low,
-                    onValueChange = { low = it.filter { c -> c.isDigit() } },
-                    label = { Text("Ngưỡng thấp (₫)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-                OutlinedTextField(
-                    value = high,
-                    onValueChange = { high = it.filter { c -> c.isDigit() } },
-                    label = { Text("Ngưỡng cao (₫)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true
-                )
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Hủy") } },
-        confirmButton = {
-            Button(
-                onClick = {
-                    onSave(
-                        name,
-                        limit.toLongOrNull() ?: initialLimit,
-                        low.toLongOrNull() ?: initialLow,
-                        high.toLongOrNull() ?: initialHigh
-                    )
-                }
-            ) {
-                Text("Lưu")
-            }
-        }
-    )
 }

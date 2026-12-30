@@ -1,0 +1,780 @@
+package com.monii.moneycalendar.presentation.components
+
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.TransactionCategory
+import com.monii.moneycalendar.domain.model.TransactionType
+import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.formatFullDate
+import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.parseVietnameseTransaction
+import java.io.File
+import java.io.FileOutputStream
+import java.time.LocalDate
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PreviewSheetContainer(
+    title: String,
+    subtitle: String? = null,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = if (isDarkTheme) Color(0xFF161F1B) else Color(0xFFFAFDF9),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp, bottom = 6.dp)
+                    .width(40.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (isDarkTheme) Color(0xFF3A4D43) else Color(0xFFC8D5C9))
+            )
+        }
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(if (isDarkTheme) Color(0xFF23302A) else Color(0xFFEDF3ED))
+                ) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(16.dp))
+                }
+            }
+            HorizontalDivider(color = if (isDarkTheme) Color(0xFF24322B) else Color(0xFFECF2EC))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun DayDetailSheet(
+    date: LocalDate,
+    transactions: List<Transaction>,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onDeleteTx: (String) -> Unit,
+    onAddForDay: (LocalDate) -> Unit
+) {
+    val dayExpense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountVnd }
+    val dayIncome = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountVnd }
+    val expenseColor = if (isDarkTheme) ExpenseRedDark else ExpenseRed
+    val incomeColor = if (isDarkTheme) IncomeGreenDark else IncomeGreen
+    val borderColor = if (isDarkTheme) Color(0xFF2A3932) else Color(0xFFECF2EC)
+
+    PreviewSheetContainer(
+        title = "Ngày ${date.dayOfMonth}/${date.monthValue}/${date.year}",
+        subtitle = "Chi -${formatVnd(dayExpense)} · Thu +${formatVnd(dayIncome)}",
+        isDarkTheme = isDarkTheme,
+        onDismiss = onDismiss
+    ) {
+        if (transactions.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+                    .padding(vertical = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Chưa có giao dịch nào trong ngày này.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            transactions.forEach { tx ->
+                val isExp = tx.type == TransactionType.EXPENSE
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(if (isDarkTheme) Color(0xFF1E2924) else Color.White)
+                        .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (!tx.photoUri.isNullOrBlank()) {
+                        MealPhotoArtwork(
+                            photoUri = tx.photoUri,
+                            contentDescription = tx.title,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(categorySoftBg(tx.category.name)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tx.category.labelVi.take(2).uppercase(),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = categoryColor(tx.category.name)
+                            )
+                        }
+                    }
+
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(tx.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val meta = buildString {
+                            append(tx.category.labelVi)
+                            if (!tx.note.isNullOrBlank()) append(" · ${tx.note}")
+                        }
+                        Text(meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    Text(
+                        text = "${if (isExp) "-" else "+"}${formatVnd(tx.amountVnd)}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (isExp) expenseColor else incomeColor
+                    )
+
+                    IconButton(onClick = { onDeleteTx(tx.id) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = Color(0xFF9AA9A1), modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        Button(
+            onClick = { onAddForDay(date) },
+            colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Thêm giao dịch ngày ${date.dayOfMonth}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun AddTransactionSheet(
+    defaultDate: LocalDate,
+    openPhotoMode: Boolean,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Transaction) -> Unit
+) {
+    val context = LocalContext.current
+    var type by remember { mutableStateOf(TransactionType.EXPENSE) }
+    var amountText by remember { mutableStateOf("") }
+    var date by remember { mutableStateOf(defaultDate) }
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf(TransactionCategory.FOOD) }
+    var note by remember { mutableStateOf("") }
+    var selectedPreset by remember { mutableStateOf<String?>(null) }
+    var realPhotoUri by remember { mutableStateOf<String?>(null) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            saveReceiptBitmap(context, bitmap)?.let { uri ->
+                realPhotoUri = uri
+                selectedPreset = null
+            }
+        }
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            realPhotoUri = uri.toString()
+            selectedPreset = null
+        }
+    }
+
+    val categories = remember(type) {
+        if (type == TransactionType.INCOME) {
+            listOf(TransactionCategory.SALARY, TransactionCategory.BONUS, TransactionCategory.OTHER)
+        } else {
+            listOf(
+                TransactionCategory.FOOD,
+                TransactionCategory.DRINK,
+                TransactionCategory.TRANSPORT,
+                TransactionCategory.SHOPPING,
+                TransactionCategory.HOUSING,
+                TransactionCategory.ENTERTAINMENT,
+                TransactionCategory.HEALTH,
+                TransactionCategory.OTHER
+            )
+        }
+    }
+
+    PreviewSheetContainer(
+        title = if (openPhotoMode) "Chụp / Ghi nhanh có ảnh" else "Thêm giao dịch mới",
+        subtitle = "Ngày ${formatFullDate(date)}",
+        isDarkTheme = isDarkTheme,
+        onDismiss = onDismiss
+    ) {
+        // Expense / Income segmented toggle
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (isDarkTheme) Color(0xFF222F29) else Color(0xFFEBF2EB))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf(TransactionType.EXPENSE to "Chi tiêu", TransactionType.INCOME to "Thu nhập").forEach { (t, lbl) ->
+                val active = type == t
+                val activeColor = if (t == TransactionType.EXPENSE) {
+                    if (isDarkTheme) ExpenseRedDark else ExpenseRed
+                } else {
+                    if (isDarkTheme) IncomeGreenDark else IncomeGreen
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) (if (isDarkTheme) Color(0xFF31423A) else Color.White) else Color.Transparent)
+                        .clickable {
+                            type = t
+                            category = if (t == TransactionType.INCOME) TransactionCategory.SALARY else TransactionCategory.FOOD
+                        }
+                        .padding(vertical = 9.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(lbl, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (active) activeColor else Color(0xFF6A7C72))
+                }
+            }
+        }
+
+        // Amount & Date row
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedTextField(
+                value = amountText,
+                onValueChange = { amountText = it.filter { c -> c.isDigit() } },
+                label = { Text("Số tiền (VD: 55000)") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                singleLine = true,
+                modifier = Modifier.weight(1.1f)
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .weight(0.9f)
+                    .padding(top = 8.dp)
+                    .height(54.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { date = date.minusDays(1) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ChevronLeft, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Text("${date.dayOfMonth}/${date.monthValue}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    IconButton(onClick = { date = date.plusDays(1) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = title,
+            onValueChange = { title = it },
+            label = { Text("Nội dung (VD: Bún bò Huế, Cà phê muối...)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Category pills
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            categories.forEach { cat ->
+                val active = category == cat
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (active) ForestPrimary
+                            else if (isDarkTheme) Color(0xFF23302A) else Color(0xFFEEF3EE)
+                        )
+                        .clickable { category = cat }
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        text = cat.labelVi,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) Color.White else if (isDarkTheme) Color(0xFFAFC4B8) else Color(0xFF4C6055)
+                    )
+                }
+            }
+        }
+
+        // Photo Attachment Card (Camera + Gallery + 5 Meal Presets!)
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = if (isDarkTheme) Color(0xFF1E2924) else Color.White,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, if (isDarkTheme) Color(0xFF2C3C34) else Color(0xFFE2EAE3), RoundedCornerShape(16.dp))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Ảnh bữa ăn / hóa đơn", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Chụp ảnh",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable {
+                                runCatching { cameraLauncher.launch(null) }
+                                    .onFailure { errorMsg = "Không mở được camera trên thiết bị." }
+                            }
+                        )
+                        Text(
+                            text = "Thư viện",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable { galleryLauncher.launch("image/*") }
+                        )
+                    }
+                }
+
+                if (realPhotoUri != null) {
+                    Box(modifier = Modifier.size(76.dp)) {
+                        MealPhotoArtwork(
+                            photoUri = realPhotoUri,
+                            contentDescription = "Ảnh đã chọn",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(4.dp)
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .clickable { realPhotoUri = null },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Xóa", tint = Color.White, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        MEAL_PHOTO_PRESETS.forEach { (presetId, label) ->
+                            val active = selectedPreset == presetId
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .border(
+                                        width = if (active) 2.5.dp else 1.dp,
+                                        color = if (active) ForestPrimary else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { selectedPreset = if (active) null else presetId }
+                            ) {
+                                MealPhotoArtwork(
+                                    photoUri = "preset:$presetId",
+                                    contentDescription = label,
+                                    modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                )
+                                if (active) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize().background(ForestPrimary.copy(alpha = 0.45f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text("Ghi chú thêm (không bắt buộc)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (!errorMsg.isNullOrBlank()) {
+            Text(errorMsg ?: "", fontSize = 12.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+        }
+
+        Button(
+            onClick = {
+                val amount = amountText.toLongOrNull() ?: 0L
+                val finalTitle = title.trim().ifBlank { category.labelVi }
+                if (amount <= 0L) {
+                    errorMsg = "Vui lòng nhập số tiền hợp lệ."
+                    return@Button
+                }
+                val photo = realPhotoUri ?: selectedPreset?.let { "preset:$it" }
+                onSave(
+                    Transaction(
+                        id = UUID.randomUUID().toString(),
+                        title = finalTitle,
+                        amountVnd = amount,
+                        type = type,
+                        category = category,
+                        date = date,
+                        note = note.trim().ifBlank { null },
+                        photoUri = photo,
+                        isBillPayment = category == TransactionCategory.HOUSING
+                    )
+                )
+            },
+            colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text("Lưu giao dịch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun VoiceEntrySheet(
+    defaultDate: LocalDate,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (Transaction) -> Unit
+) {
+    var transcript by remember { mutableStateOf("Ăn trưa bún chả 45k") }
+    var micNote by remember { mutableStateOf<String?>(null) }
+    val parsed = remember(transcript) { parseVietnameseTransaction(transcript) }
+
+    val speechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val best = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!best.isNullOrBlank()) {
+                transcript = best
+                micNote = null
+            }
+        }
+    }
+
+    val startVoice: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Nói ví dụ: Cà phê muối 35k")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            micNote = "Thiết bị chưa hỗ trợ ghi âm trực tiếp — hãy nhập hoặc chọn mẫu bên dưới."
+        } catch (_: SecurityException) {
+            micNote = "Chưa có quyền microphone — bạn vẫn có thể nhập nhanh câu lệnh."
+        }
+    }
+
+    PreviewSheetContainer(
+        title = "Ghi chép bằng giọng nói",
+        subtitle = "Sẽ lưu vào ngày ${formatFullDate(defaultDate)}",
+        isDarkTheme = isDarkTheme,
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(ForestPrimary)
+                    .clickable(onClick = startVoice),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Mic, contentDescription = "Bắt đầu ghi âm", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Text("Chạm micro để nói hoặc chỉnh sửa câu bên dưới", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (!micNote.isNullOrBlank()) {
+                Text(micNote ?: "", fontSize = 11.sp, color = if (isDarkTheme) AmberWarningDark else AmberWarning)
+            }
+        }
+
+        OutlinedTextField(
+            value = transcript,
+            onValueChange = { transcript = it },
+            placeholder = { Text("Ví dụ: Cơm trưa 50k") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            listOf("Cà phê muối 35k", "Đổ xăng 70 nghìn", "Thưởng dự án 2 triệu").forEach { ex ->
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(if (isDarkTheme) Color(0xFF23302A) else Color(0xFFEEF3EE))
+                        .clickable { transcript = ex }
+                        .padding(horizontal = 11.dp, vertical = 6.dp)
+                ) {
+                    Text(ex, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (isDarkTheme) Color(0xFFB9D3C3) else Color(0xFF3C5647))
+                }
+            }
+        }
+
+        if (parsed != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(if (isDarkTheme) Color(0xFF22332A) else Color(0xFFEEF5EE))
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Nhận diện tự động · ${parsed.category.labelVi}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isDarkTheme) Color(0xFF9AC9AA) else Color(0xFF4B6B58)
+                    )
+                    Text(parsed.title, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Text(
+                    text = "${if (parsed.type == TransactionType.EXPENSE) "-" else "+"}${formatVnd(parsed.amountVnd)}",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (parsed.type == TransactionType.EXPENSE) (if (isDarkTheme) ExpenseRedDark else ExpenseRed)
+                    else (if (isDarkTheme) IncomeGreenDark else IncomeGreen)
+                )
+            }
+        } else {
+            Text(
+                text = "Hãy kèm số tiền (VD: 45k, 100 nghìn, 2 triệu).",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+
+        Button(
+            onClick = {
+                val p = parsed ?: return@Button
+                onSave(
+                    Transaction(
+                        id = UUID.randomUUID().toString(),
+                        title = p.title,
+                        amountVnd = p.amountVnd,
+                        type = p.type,
+                        category = p.category,
+                        date = defaultDate,
+                        note = "Ghi nhanh bằng giọng nói"
+                    )
+                )
+            },
+            enabled = parsed != null,
+            colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) {
+            Text("Xác nhận ghi giao dịch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun PhotoGallerySheet(
+    monthLabel: String,
+    transactions: List<Transaction>,
+    isDarkTheme: Boolean,
+    onDismiss: () -> Unit,
+    onSelectDate: (LocalDate) -> Unit
+) {
+    val photos = remember(transactions) { transactions.filter { !it.photoUri.isNullOrBlank() } }
+
+    PreviewSheetContainer(
+        title = "Thư viện ảnh (${photos.size})",
+        subtitle = monthLabel,
+        isDarkTheme = isDarkTheme,
+        onDismiss = onDismiss
+    ) {
+        if (photos.isEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Chưa có ảnh hóa đơn hay bữa ăn nào trong tháng này.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else {
+            val rows = photos.chunked(2)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        pair.forEach { tx ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .border(1.dp, if (isDarkTheme) Color(0xFF2C3C34) else Color(0xFFE6ECE6), RoundedCornerShape(18.dp))
+                                    .clickable { onSelectDate(tx.date) }
+                            ) {
+                                MealPhotoArtwork(
+                                    photoUri = tx.photoUri,
+                                    contentDescription = tx.title,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Brush.verticalGradient(
+                                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                            )
+                                        )
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(8.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.95f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text(formatVnd(tx.amountVnd), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1F3A2A))
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(tx.title, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(formatFullDate(tx.date), fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f))
+                                }
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun saveReceiptBitmap(context: Context, bitmap: Bitmap): String? {
+    return runCatching {
+        val dir = File(context.filesDir, "receipts").apply { mkdirs() }
+        val file = File(dir, "receipt_${System.currentTimeMillis()}.jpg")
+        FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out) }
+        Uri.fromFile(file).toString()
+    }.getOrNull()
+}
