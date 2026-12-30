@@ -1,0 +1,5 @@
+- Thêm thao tác vuốt ngang trên giao dịch: vuốt phải để Sửa, vuốt trái để Xóa (hoặc chạm trực tiếp để chỉnh sửa).
+- Khắc phục lỗi bản đồ chi tiêu bị tràn khung, ẩn nút nổi Camera/Mic ở tab Bản đồ để không chồng lấn.
+- Cải thiện nút phóng to/thu nhỏ và tự căn khung hiển thị các điểm chi tiêu trên bản đồ.
+- Nâng cấp nhận diện địa điểm & danh mục tự động từ GPS cho giao dịch ngân hàng và Tally Cam.
+- Làm gọn thông báo cập nhật ứng dụng để hiển thị rõ các cải tiến mới.

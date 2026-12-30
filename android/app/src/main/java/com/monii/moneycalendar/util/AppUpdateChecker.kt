@@ -133,9 +133,7 @@ object AppUpdateChecker {
                 }
             }
 
-            val rawNotes = json.optString("body", "")
-                .substringBefore("\n---")
-                .trim()
+            val rawNotes = formatReleaseNotesForUser(json.optString("body", ""))
                 .ifBlank { "Có bản cập nhật mới với các cải tiến và sửa lỗi." }
 
             UpdateCheckResult.UpdateAvailable(
@@ -343,6 +341,47 @@ object AppUpdateChecker {
         }
         return 0
     }
+
+    /**
+     * Cleans GitHub release markdown so the in-app update dialog displays only
+     * crisp, user-readable bullet points (no headings, hashes, or CI badges).
+     */
+    fun formatReleaseNotesForUser(raw: String): String {
+        val beforeFooter = raw.substringBefore("\n---").trim()
+        if (beforeFooter.isBlank()) return ""
+
+        val cleanedLines = beforeFooter.lines()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotBlank() &&
+                    !line.startsWith("#") &&
+                    !line.startsWith("_Unit tests", ignoreCase = true) &&
+                    !line.startsWith("Unit tests:", ignoreCase = true) &&
+                    !line.startsWith("**Signing", ignoreCase = true) &&
+                    !line.startsWith("**Firebase", ignoreCase = true) &&
+                    !line.startsWith("**SHA-", ignoreCase = true)
+            }
+            .map { line ->
+                var item = line
+                    .removePrefix("- ")
+                    .removePrefix("* ")
+                    .removePrefix("• ")
+                    .replace(Regex("""\s*\([0-9a-f]{7,10}\)\s*$"""), "")
+                    .replace(Regex("""^[a-zA-Z]+(\([^)]*\))?!?:\s*"""), "")
+                    .replace("**", "")
+                    .replace("`", "")
+                    .trim()
+                if (item.isNotBlank()) {
+                    item = item.replaceFirstChar { ch ->
+                        if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
+                    }
+                    "• $item"
+                } else ""
+            }
+            .filter { it.isNotBlank() }
+
+        return cleanedLines.joinToString("\n")
+    }
 }
 
 @Composable
@@ -403,7 +442,7 @@ fun UpdateAvailableDialog(
         if (existingFile != null && existingFile.exists()) {
             when (val res = AppUpdateChecker.installDownloadedApk(context, existingFile)) {
                 ApkInstallResult.Launched -> {
-                    statusMessage = "Đang mở hộp thoại cập nhật Android..."
+                    statusMessage = "Đang mở trình cài đặt. Nếu máy báo xung đột gói (khác chữ ký bản cũ), hãy gỡ bản cũ rồi cài lại."
                     isWarning = false
                 }
                 ApkInstallResult.NeedsInstallPermission -> {
@@ -519,6 +558,10 @@ fun UpdateAvailableDialog(
                     }
                 }
 
+                val displayNotes = remember(info.releaseNotes) {
+                    AppUpdateChecker.formatReleaseNotesForUser(info.releaseNotes)
+                        .ifBlank { "Có bản cập nhật mới với các cải tiến và sửa lỗi." }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -529,9 +572,9 @@ fun UpdateAvailableDialog(
                         .verticalScroll(rememberScrollState())
                 ) {
                     Text(
-                        text = info.releaseNotes,
-                        fontSize = 12.sp,
-                        lineHeight = 18.sp,
+                        text = displayNotes,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }

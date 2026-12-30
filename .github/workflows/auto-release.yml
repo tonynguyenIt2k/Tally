@@ -143,12 +143,17 @@ jobs:
           NEW_TAG="v${NEW_NAME}"
 
           PREV_TAG="$(git describe --tags --abbrev=0 2>/dev/null || echo "")"
-          if [ -n "$PREV_TAG" ]; then
-            NOTES="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"- %s (%h)" | grep -v "\[skip ci\]" || true)"
+          if [ -s "CHANGELOG_LATEST.md" ]; then
+            NOTES="$(cat CHANGELOG_LATEST.md)"
           else
-            NOTES="$(git log -n 15 --no-merges --pretty=format:"- %s (%h)" | grep -v "\[skip ci\]" || true)"
+            if [ -n "$PREV_TAG" ]; then
+              RAW_LOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:"%s" | grep -v "\[skip ci\]" || true)"
+            else
+              RAW_LOG="$(git log -n 10 --no-merges --pretty=format:"%s" | grep -v "\[skip ci\]" || true)"
+            fi
+            NOTES="$(echo "$RAW_LOG" | sed -E 's/^[a-zA-Z]+(\([^)]*\))?!?:[[:space:]]*//' | awk 'NF && !seen[$0]++ { print "- " $0 }' | head -n 8 || true)"
           fi
-          [ -z "$NOTES" ] && NOTES="- Maintenance & patch release (${NEW_TAG})"
+          [ -z "$NOTES" ] && NOTES="- Cải thiện hiệu năng và sửa một số lỗi nhỏ."
 
           TEST_BADGE="Unit tests: passed"
           if [ "${{ steps.unit_tests.outputs.status }}" = "failed" ]; then
@@ -159,12 +164,9 @@ jobs:
           echo "version_name=${NEW_NAME}" >> "$GITHUB_OUTPUT"
           echo "version_code=${NEW_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=${NEW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "test_badge=${TEST_BADGE}" >> "$GITHUB_OUTPUT"
           {
             echo "notes<<EOF"
-            echo "### Tally ${NEW_TAG} (versionCode ${NEW_CODE} · ${BUMP})"
-            echo ""
-            echo "_${TEST_BADGE}_"
-            echo ""
             echo "$NOTES"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
@@ -284,6 +286,7 @@ jobs:
             ${{ steps.version.outputs.notes }}
 
             ---
+            **Tests:** ${{ steps.version.outputs.test_badge }}
             **Signing:** ${{ steps.build_apk.outputs.signing_note }}
             **Firebase Google Sign-In SHA-1:** `${{ steps.build_apk.outputs.sha1 }}`
             **SHA-256:** `${{ steps.build_apk.outputs.sha256 }}`
