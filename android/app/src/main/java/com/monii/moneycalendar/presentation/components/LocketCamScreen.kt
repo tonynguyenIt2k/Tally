@@ -688,9 +688,7 @@ fun LocketCamScreen(
                                 val saved = persistCurrentPhoto()
                                 if (saved == null) {
                                     cameraError = "Không lưu được ảnh vào bộ nhớ máy."
-                                    return@Button
-                                }
-                                if (onQuickSaveTransaction != null && parsedCaption != null) {
+                                } else if (onQuickSaveTransaction != null && parsedCaption != null) {
                                     onQuickSaveTransaction(
                                         Transaction(
                                             id = UUID.randomUUID().toString(),
@@ -762,7 +760,19 @@ fun LocketCamScreen(
 }
 
 private fun imageProxyToSquareBitmap(imageProxy: ImageProxy, mirrorHorizontally: Boolean): Bitmap {
-    val raw = imageProxy.toBitmap()
+    val raw = runCatching {
+        val plane = imageProxy.planes.firstOrNull()
+        if (plane != null) {
+            val buffer = plane.buffer
+            val bytes = ByteArray(buffer.remaining())
+            buffer.rewind()
+            buffer.get(bytes)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } else {
+            null
+        }
+    }.getOrNull() ?: imageProxy.toBitmap()
+
     val rotation = imageProxy.imageInfo.rotationDegrees.toFloat()
     val matrix = Matrix().apply {
         if (rotation != 0f) postRotate(rotation)

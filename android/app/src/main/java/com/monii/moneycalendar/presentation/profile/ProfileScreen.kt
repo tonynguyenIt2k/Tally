@@ -359,26 +359,27 @@ fun ProfileScreen(
                     bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
                     fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
                     onClick = {
-                        if (checkingUpdate) return@ProfileActionPill
-                        checkingUpdate = true
-                        updateStatusText = null
-                        scope.launch {
-                            when (val res = AppUpdateChecker.checkForUpdate()) {
-                                is UpdateCheckResult.UpdateAvailable -> {
-                                    foundUpdate = res.info
-                                    updateStatusText = "Đã có bản mới: ${res.info.latestTag}"
+                        if (!checkingUpdate) {
+                            checkingUpdate = true
+                            updateStatusText = null
+                            scope.launch {
+                                when (val res = AppUpdateChecker.checkForUpdate()) {
+                                    is UpdateCheckResult.UpdateAvailable -> {
+                                        foundUpdate = res.info
+                                        updateStatusText = "Đã có bản mới: ${res.info.latestTag}"
+                                    }
+                                    is UpdateCheckResult.UpToDate -> {
+                                        updateStatusText = "Bạn đang dùng bản mới nhất (v${res.currentVersion})."
+                                    }
+                                    UpdateCheckResult.NotConfigured -> {
+                                        updateStatusText = "Bản APK này chưa gắn repo GitHub để kiểm tra cập nhật."
+                                    }
+                                    is UpdateCheckResult.Error -> {
+                                        updateStatusText = res.message
+                                    }
                                 }
-                                is UpdateCheckResult.UpToDate -> {
-                                    updateStatusText = "Bạn đang dùng bản mới nhất (v${res.currentVersion})."
-                                }
-                                UpdateCheckResult.NotConfigured -> {
-                                    updateStatusText = "Bản APK này chưa gắn repo GitHub để kiểm tra cập nhật."
-                                }
-                                is UpdateCheckResult.Error -> {
-                                    updateStatusText = res.message
-                                }
+                                checkingUpdate = false
                             }
-                            checkingUpdate = false
                         }
                     }
                 )

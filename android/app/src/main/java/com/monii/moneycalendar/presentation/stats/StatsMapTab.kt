@@ -411,25 +411,25 @@ fun StatsMapTab(
                                                 Manifest.permission.ACCESS_COARSE_LOCATION
                                             )
                                         )
-                                        return@Button
-                                    }
-                                    scope.launch {
-                                        val loc = TransactionLocationStore.getLastKnownLocation(context)
-                                        if (loc == null) {
-                                            pinningMessage = "Hãy bật GPS trên thiết bị rồi thử lại."
-                                            return@launch
-                                        }
-                                        withContext(Dispatchers.IO) {
-                                            filteredExpenses.firstOrNull()?.let { latestTx ->
-                                                TransactionLocationStore.captureAndSaveForTransaction(
-                                                    context = context,
-                                                    txId = latestTx.id
-                                                )
+                                    } else {
+                                        scope.launch {
+                                            val loc = TransactionLocationStore.getLastKnownLocation(context)
+                                            if (loc == null) {
+                                                pinningMessage = "Hãy bật GPS trên thiết bị rồi thử lại."
+                                                return@launch
                                             }
+                                            withContext(Dispatchers.IO) {
+                                                filteredExpenses.firstOrNull()?.let { latestTx ->
+                                                    TransactionLocationStore.captureAndSaveForTransaction(
+                                                        context = context,
+                                                        txId = latestTx.id
+                                                    )
+                                                }
+                                            }
+                                            onMetaUpdated()
+                                            pinningMessage = null
+                                            mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 14.5, 450L)
                                         }
-                                        onMetaUpdated()
-                                        pinningMessage = null
-                                        mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 14.5, 450L)
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(
