@@ -95,14 +95,16 @@ fun parseVietnameseTransaction(raw: String): ParsedVoiceTransaction? {
     val category = when {
         isIncome && (lower.contains("thưởng") || lower.contains("phụ cấp")) -> TransactionCategory.BONUS
         isIncome -> TransactionCategory.SALARY
-        listOf("cà phê", "ca phe", "cafe", "coffee", "trà", "tra sua", "nước", "nuoc", "sinh tố").any { lower.contains(it) } -> TransactionCategory.DRINK
-        listOf("phở", "pho", "bún", "bun", "cơm", "com", "ăn", "an ", "bánh", "banh", "kimbap", "lẩu", "pizza", "gà", "sáng", "trưa", "tối").any { lower.contains(it) } -> TransactionCategory.FOOD
-        listOf("xăng", "xang", "grab", "taxi", "xe", "bus", "gửi xe", "đi lại", "ve tau", "vé").any { lower.contains(it) } -> TransactionCategory.TRANSPORT
-        listOf("điện", "dien", "nước", "internet", "wifi", "thuê nhà", "thue nha", "phòng", "phong", "nhà", "chung cư").any { lower.contains(it) } -> TransactionCategory.HOUSING
-        listOf("mua", "áo", "ao", "quần", "quan", "giày", "shopee", "lazada", "tiki", "siêu thị", "sieu thi").any { lower.contains(it) } -> TransactionCategory.SHOPPING
-        listOf("thuốc", "thuoc", "khám", "kham", "bệnh viện", "gym", "nha khoa").any { lower.contains(it) } -> TransactionCategory.HEALTH
-        listOf("phim", "phim ảnh", "game", "netflix", "du lịch", "du lich", "karaoke", "bida").any { lower.contains(it) } -> TransactionCategory.ENTERTAINMENT
-        else -> TransactionCategory.OTHER
+        else -> LocationExpenseResolver.inferCategoryFromText(lower) ?: when {
+            listOf("cà phê", "ca phe", "cafe", "coffee", "trà", "tra sua", "nước ngọt", "sinh tố", "trà sữa").any { lower.contains(it) } -> TransactionCategory.DRINK
+            listOf("phở", "pho", "bún", "bun", "cơm", "ăn", "bánh", "kimbap", "lẩu", "pizza", "gà", "sáng", "trưa", "tối", "nem", "nướng", "nuong").any { lower.contains(it) } -> TransactionCategory.FOOD
+            listOf("xăng", "xang", "grab", "taxi", "xe", "bus", "gửi xe", "đi lại", "ve tau", "vé").any { lower.contains(it) } -> TransactionCategory.TRANSPORT
+            listOf("điện", "dien", "tiền nước", "internet", "wifi", "thuê nhà", "thue nha", "phòng trọ", "chung cư").any { lower.contains(it) } -> TransactionCategory.HOUSING
+            listOf("mua", "áo", "ao", "quần", "giày", "shopee", "lazada", "tiki", "siêu thị", "sieu thi", "loa", "tai nghe", "điện thoại", "phụ kiện", "chuột", "bàn phím").any { lower.contains(it) } -> TransactionCategory.SHOPPING
+            listOf("thuốc", "thuoc", "khám", "kham", "bệnh viện", "gym", "nha khoa").any { lower.contains(it) } -> TransactionCategory.HEALTH
+            listOf("phim", "phim ảnh", "game", "netflix", "du lịch", "du lich", "karaoke", "bida").any { lower.contains(it) } -> TransactionCategory.ENTERTAINMENT
+            else -> TransactionCategory.OTHER
+        }
     }
 
     return ParsedVoiceTransaction(

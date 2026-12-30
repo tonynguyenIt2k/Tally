@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
+import com.monii.moneycalendar.presentation.components.SwipeableTransactionRow
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatCompactVnd
@@ -55,7 +57,10 @@ private enum class StatsSubTab(val label: String) {
 fun StatsScreen(
     currentMonth: YearMonth,
     isDarkTheme: Boolean,
-    viewModel: StatsViewModel = hiltViewModel()
+    viewModel: StatsViewModel = hiltViewModel(),
+    onMapTabVisibilityChanged: (Boolean) -> Unit = {},
+    onEditTransaction: (Transaction) -> Unit = {},
+    onDeleteTransaction: (String) -> Unit = {}
 ) {
     LaunchedEffect(currentMonth) {
         viewModel.setMonth(currentMonth)
@@ -65,6 +70,13 @@ fun StatsScreen(
     var activeSubTab by remember { mutableStateOf(StatsSubTab.CATEGORY) }
     var selectedCategory by remember { mutableStateOf<TransactionCategory?>(null) }
     var metaVersion by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(activeSubTab) {
+        onMapTabVisibilityChanged(activeSubTab == StatsSubTab.MAP)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onMapTabVisibilityChanged(false) }
+    }
 
     Column(
         modifier = Modifier
@@ -105,29 +117,39 @@ fun StatsScreen(
             }
         }
 
-        when (activeSubTab) {
-            StatsSubTab.CATEGORY -> StatsCategoryTab(
-                currentMonth = currentMonth,
-                state = state,
-                isDarkTheme = isDarkTheme
-            )
-            StatsSubTab.CALENDAR -> StatsHeatmapCalendarTab(
-                currentMonth = currentMonth,
-                transactions = state.transactions,
-                selectedCategory = selectedCategory,
-                onSelectCategory = { selectedCategory = it },
-                metaVersion = metaVersion,
-                onMetaUpdated = { metaVersion++ },
-                isDarkTheme = isDarkTheme
-            )
-            StatsSubTab.MAP -> StatsMapTab(
-                transactions = state.transactions,
-                selectedCategory = selectedCategory,
-                onSelectCategory = { selectedCategory = it },
-                metaVersion = metaVersion,
-                onMetaUpdated = { metaVersion++ },
-                isDarkTheme = isDarkTheme
-            )
+        // Strictly clipped content area so map tiles never bleed over the segment tabs
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+        ) {
+            when (activeSubTab) {
+                StatsSubTab.CATEGORY -> StatsCategoryTab(
+                    currentMonth = currentMonth,
+                    state = state,
+                    isDarkTheme = isDarkTheme
+                )
+                StatsSubTab.CALENDAR -> StatsHeatmapCalendarTab(
+                    currentMonth = currentMonth,
+                    transactions = state.transactions,
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { selectedCategory = it },
+                    metaVersion = metaVersion,
+                    onMetaUpdated = { metaVersion++ },
+                    isDarkTheme = isDarkTheme,
+                    onEditTransaction = onEditTransaction,
+                    onDeleteTransaction = onDeleteTransaction
+                )
+                StatsSubTab.MAP -> StatsMapTab(
+                    transactions = state.transactions,
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { selectedCategory = it },
+                    metaVersion = metaVersion,
+                    onMetaUpdated = { metaVersion++ },
+                    isDarkTheme = isDarkTheme
+                )
+            }
         }
     }
 }
@@ -326,7 +348,9 @@ private fun StatsHeatmapCalendarTab(
     onSelectCategory: (TransactionCategory?) -> Unit,
     metaVersion: Int,
     onMetaUpdated: () -> Unit,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    onEditTransaction: (Transaction) -> Unit,
+    onDeleteTransaction: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -370,7 +394,7 @@ private fun StatsHeatmapCalendarTab(
         if (granted && txId != null) {
             scope.launch {
                 withContext(Dispatchers.IO) {
-                    TransactionLocationStore.captureAndSaveForTransaction(context, txId)
+                    TransactionLocationStore.captureAndResolve(context, txId)
                 }
                 onMetaUpdated()
             }
@@ -581,25 +605,35 @@ private fun StatsHeatmapCalendarTab(
                 )
             }
         } else {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
-            ) {
-                Column {
-                    selectedDayTxs.forEachIndexed { idx, tx ->
-                        val meta = metaMap[tx.id]
-                        val hasGps = meta?.latitude != null && meta.longitude != null
-                        val subtitleParts = buildList {
-                            meta?.timeText?.takeIf { it.isNotBlank() }?.let { add(it) }
-                            val placeOrNote = meta?.placeName?.takeIf { it.isNotBlank() }
-                                ?: tx.note?.takeIf { it.isNotBlank() }
-                                ?: tx.category.labelVi
-                            add(placeOrNote)
-                        }
+            Text(
+                text = "Vuốt phải để sửa · Vuốt trái để xoá",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                selectedDayTxs.forEach { tx ->
+                    val meta = metaMap[tx.id]
+                    val hasGps = meta?.latitude != null && meta.longitude != null
+                    val subtitleParts = buildList {
+                        meta?.timeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+                        val placeOrNote = meta?.displayPlace?.takeIf { it.isNotBlank() }
+                            ?: tx.note?.takeIf { it.isNotBlank() }
+                            ?: tx.category.labelVi
+                        add(placeOrNote)
+                    }
+                    SwipeableTransactionRow(
+                        keyId = tx.id,
+                        isDarkTheme = isDarkTheme,
+                        onEdit = { onEditTransaction(tx) },
+                        onDelete = { onDeleteTransaction(tx.id) }
+                    ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, cardBorder, RoundedCornerShape(18.dp))
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -637,7 +671,6 @@ private fun StatsHeatmapCalendarTab(
                                 )
                             }
 
-                            // One-tap GPS pin icon if not mapped yet
                             IconButton(
                                 onClick = {
                                     if (!TransactionLocationStore.hasLocationPermission(context)) {
@@ -651,7 +684,7 @@ private fun StatsHeatmapCalendarTab(
                                     } else {
                                         scope.launch {
                                             withContext(Dispatchers.IO) {
-                                                TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
+                                                TransactionLocationStore.captureAndResolve(context, tx.id)
                                             }
                                             onMetaUpdated()
                                         }
@@ -672,12 +705,6 @@ private fun StatsHeatmapCalendarTab(
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (idx < selectedDayTxs.lastIndex) {
-                            HorizontalDivider(
-                                color = cardBorder,
-                                modifier = Modifier.padding(start = 70.dp, end = 14.dp)
                             )
                         }
                     }

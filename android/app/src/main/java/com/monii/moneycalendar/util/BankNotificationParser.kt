@@ -207,11 +207,11 @@ object BankNotificationParser {
                 TransactionCategory.DRINK to cleanTitle(detailRaw, "Cà phê & Đồ uống")
             containsAny(folded, "an vat", "banh trang", "xien ban", "tra da", "kem", "che ", "oc ", "snack", "an dem") ->
                 TransactionCategory.FOOD to "Ăn vặt"
-            containsAny(folded, "an sang", "an trua", "an toi", "com ", "bun ", "pho ", "hu tieu", "mi ", "banh mi", "lau ", "nuong", "nha hang", "quan an", "kfc", "lotteria", "jollibee", "pizza", "sushi", "shopeefood", "grabfood", "befood") ->
+            containsAny(folded, "an sang", "an trua", "an toi", "com ", "bun ", "pho ", "hu tieu", "mi ", "banh mi", "nem ", "lau ", "nuong", "nha hang", "quan an", "kfc", "lotteria", "jollibee", "pizza", "sushi", "shopeefood", "grabfood", "befood") ->
                 TransactionCategory.FOOD to cleanTitle(detailRaw, "Ăn uống")
             containsAny(folded, "tien nha", "thue nha", "chung cu", "dien luc", "evn", "tien dien", "tien nuoc", "internet", "fpt telecom", "vnpt", "viettel", "cuoc dien thoai", "hoa don") ->
                 TransactionCategory.HOUSING to cleanTitle(detailRaw, "Hóa đơn sinh hoạt")
-            containsAny(folded, "shopee", "lazada", "tiki", "tiktok shop", "winmart", "bach hoa xanh", "coopmart", "big c", "go!", "circle k", "gs25", "familymart", "7-eleven", "sieu thi", "mua sam") ->
+            containsAny(folded, "shopee", "lazada", "tiki", "tiktok shop", "winmart", "bach hoa xanh", "coopmart", "big c", "go!", "circle k", "gs25", "familymart", "7-eleven", "sieu thi", "tap hoa", "mua sam", "dien may", "the gioi di dong", "cellphones", "loa ", "tai nghe") ->
                 TransactionCategory.SHOPPING to cleanTitle(detailRaw, "Mua sắm")
             containsAny(folded, "long chau", "pharmacity", "an khang", "nha thuoc", "benh vien", "phong kham", "nha khoa", "kham benh", "thuoc") ->
                 TransactionCategory.HEALTH to cleanTitle(detailRaw, "Sức khỏe")

@@ -1,13 +1,20 @@
 package com.monii.moneycalendar.presentation.stats
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.ViewOutlineProvider
+import android.widget.FrameLayout
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -25,9 +32,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,14 +51,15 @@ import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.TransactionMeta
-import com.monii.moneycalendar.util.formatCompactVnd
 import com.monii.moneycalendar.util.formatVnd
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import java.io.File
@@ -66,9 +76,12 @@ private data class SpendingCluster(
 
 /**
  * Interactive OpenStreetMap spending bubble map (no Google Maps API key required).
- * Groups transactions with real saved GPS coordinates into proportional amount bubbles
- * with dark transaction-count badges and an expandable summary sheet at the bottom.
+ *
+ * Strictly clipped inside a rounded FrameLayout + Compose clipToBounds container
+ * so osmdroid tiles never overflow over the top tab switcher or behind the bottom
+ * navigation bar on Android / HyperOS.
  */
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 fun StatsMapTab(
     transactions: List<Transaction>,
@@ -81,6 +94,9 @@ fun StatsMapTab(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val mapCornerRadiusDp = 24.dp
+    val mapCornerRadiusPx = with(density) { mapCornerRadiusDp.toPx() }
 
     var hasLocationPermission by remember {
         mutableStateOf(TransactionLocationStore.hasLocationPermission(context))
@@ -90,6 +106,7 @@ fun StatsMapTab(
     var selectedClusterId by remember { mutableStateOf<String?>(null) }
     var mapRef by remember { mutableStateOf<MapView?>(null) }
     var pinningMessage by remember { mutableStateOf<String?>(null) }
+    var isPinning by remember { mutableStateOf(false) }
 
     val locationMetaMap = remember(metaVersion, transactions) {
         TransactionLocationStore.getAllMeta(context)
@@ -116,9 +133,14 @@ fun StatsMapTab(
             result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         hasLocationPermission = granted
         if (granted) {
-            val loc = TransactionLocationStore.getLastKnownLocation(context)
-            if (loc != null) {
-                mapRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude), 14.5, 450L)
+            scope.launch {
+                val loc = withContext(Dispatchers.IO) {
+                    TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                }
+                if (loc != null) {
+                    mapRef?.controller?.animateTo(GeoPoint(loc.latitude, loc.longitude), 15.0, 450L)
+                    pinningMessage = null
+                }
             }
         }
     }
@@ -133,16 +155,66 @@ fun StatsMapTab(
             cfg.osmdroidTileCache = File(base, "tiles").apply { mkdirs() }
         }
         MapView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             setTileSource(TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
-            controller.setZoom(12.5)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            isTilesScaledToDpi = true
+            isHorizontalMapRepetitionEnabled = false
+            isVerticalMapRepetitionEnabled = false
+            setScrollableAreaLimitLatitude(
+                MapView.getTileSystem().maxLatitude,
+                MapView.getTileSystem().minLatitude,
+                0
+            )
+            minZoomLevel = 4.0
+            maxZoomLevel = 19.5
+            controller.setZoom(13.5)
             val initialCenter = clusters.firstOrNull()?.center
                 ?: TransactionLocationStore.getLastKnownLocation(context)?.let {
                     GeoPoint(it.latitude, it.longitude)
                 }
-                ?: GeoPoint(16.0544, 108.2022) // Default overview (Đà Nẵng)
+                ?: GeoPoint(21.0285, 105.8542)
             controller.setCenter(initialCenter)
+            setOnTouchListener { v, event ->
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE ->
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                        v.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             mapRef = this
+        }
+    }
+
+    // Native clipping container so osmdroid RenderNode cannot escape bounds
+    val mapContainer = remember(mapView, mapCornerRadiusPx) {
+        FrameLayout(context).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            clipChildren = true
+            clipToPadding = true
+            clipToOutline = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, mapCornerRadiusPx)
+                }
+            }
+            (mapView.parent as? ViewGroup)?.removeView(mapView)
+            addView(
+                mapView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            )
         }
     }
 
@@ -161,7 +233,7 @@ fun StatsMapTab(
         }
     }
 
-    // Refresh bubble markers whenever clusters or selection change
+    // Refresh bubble markers and fit all clusters cleanly inside viewport
     LaunchedEffect(clusters, selectedClusterId, isDarkTheme) {
         runCatching {
             mapView.overlays.clear()
@@ -183,14 +255,14 @@ fun StatsMapTab(
                     setOnMarkerClickListener { _, _ ->
                         selectedClusterId = cluster.id
                         sheetExpanded = true
-                        mapView.controller.animateTo(cluster.center, 14.5, 350L)
+                        mapView.controller.animateTo(cluster.center, 15.5, 350L)
                         true
                     }
                 }
                 mapView.overlays.add(marker)
             }
             if (clusters.isNotEmpty() && selectedClusterId == null) {
-                mapView.controller.animateTo(clusters.first().center)
+                fitClustersInView(mapView, clusters)
             }
             mapView.invalidate()
         }
@@ -199,24 +271,46 @@ fun StatsMapTab(
     val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
     val pillBg = if (isDarkTheme) Color(0xFF1A2520) else Color.White
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        AndroidView(
-            factory = { mapView },
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Floating Top Filter Pill + My Location GPS Button
-        Row(
+    // Strictly bounded container: stays BELOW the segment tabs and ABOVE the floating bottom nav bar
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp)
+            .padding(top = 4.dp, bottom = 88.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Bounded Map Card
+        Box(
             modifier = Modifier
+                .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .clip(RoundedCornerShape(mapCornerRadiusDp))
+                .clipToBounds()
+                .graphicsLayer {
+                    shape = RoundedCornerShape(mapCornerRadiusDp)
+                    clip = true
+                }
+                .background(if (isDarkTheme) Color(0xFF151F1B) else Color(0xFFE7EDE8))
+                .border(1.dp, cardBorder, RoundedCornerShape(mapCornerRadiusDp))
         ) {
-            Box {
+            AndroidView(
+                factory = { mapContainer },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(mapCornerRadiusDp))
+                    .clipToBounds()
+            )
+
+            // Floating Top Filter Pill
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+            ) {
                 Surface(
                     shape = CircleShape,
-                    color = pillBg,
+                    color = pillBg.copy(alpha = 0.96f),
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .border(1.dp, cardBorder, CircleShape)
@@ -249,6 +343,7 @@ fun StatsMapTab(
                         text = { Text("Tất cả danh mục", fontWeight = FontWeight.SemiBold) },
                         onClick = {
                             onSelectCategory(null)
+                            selectedClusterId = null
                             showCategoryMenu = false
                         }
                     )
@@ -266,6 +361,7 @@ fun StatsMapTab(
                             text = { Text(cat.labelVi) },
                             onClick = {
                                 onSelectCategory(cat)
+                                selectedClusterId = null
                                 showCategoryMenu = false
                             }
                         )
@@ -273,57 +369,117 @@ fun StatsMapTab(
                 }
             }
 
-            // GPS Locate button
-            Surface(
-                shape = CircleShape,
-                color = pillBg,
-                shadowElevation = 6.dp,
+            // Right Controls Column: GPS Locate + Fit All + Zoom In/Out
+            Column(
                 modifier = Modifier
-                    .size(40.dp)
-                    .border(1.dp, cardBorder, CircleShape)
-                    .clickable {
-                        if (!hasLocationPermission) {
-                            permissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg.copy(alpha = 0.96f),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .border(1.dp, cardBorder, CircleShape)
+                        .clickable {
+                            if (!hasLocationPermission) {
+                                permissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
                                 )
-                            )
-                        } else {
-                            val loc = TransactionLocationStore.getLastKnownLocation(context)
-                            if (loc != null) {
-                                mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 15.0, 450L)
                             } else {
-                                pinningMessage = "Chưa lấy được vị trí GPS hiện tại. Hãy bật Vị trí trên máy."
+                                scope.launch {
+                                    val loc = withContext(Dispatchers.IO) {
+                                        TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                                    }
+                                    if (loc != null) {
+                                        mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 15.5, 450L)
+                                        pinningMessage = null
+                                    } else {
+                                        pinningMessage = "Chưa lấy được GPS hiện tại. Hãy bật Vị trí trên máy."
+                                    }
+                                }
                             }
                         }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "Vị trí của tôi",
+                            tint = if (hasLocationPermission) ForestPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.MyLocation,
-                        contentDescription = "Vị trí của tôi",
-                        tint = if (hasLocationPermission) ForestPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
+                }
+
+                if (clusters.size > 1) {
+                    Surface(
+                        shape = CircleShape,
+                        color = pillBg.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .border(1.dp, cardBorder, CircleShape)
+                            .clickable {
+                                selectedClusterId = null
+                                fitClustersInView(mapView, clusters)
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ZoomOutMap,
+                                contentDescription = "Xem tất cả điểm chi",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = pillBg.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier.border(1.dp, cardBorder, CircleShape)
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { runCatching { mapView.controller.zoomIn() } },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Phóng to", modifier = Modifier.size(17.dp))
+                        }
+                        HorizontalDivider(color = cardBorder, modifier = Modifier.width(20.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clickable { runCatching { mapView.controller.zoomOut() } },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Rounded.Remove, contentDescription = "Thu nhỏ", modifier = Modifier.size(17.dp))
+                        }
+                    }
                 }
             }
         }
 
-        // Expandable Bottom Summary Sheet ("X chỗ" + Total + Chevron)
+        // Docked Summary Card ("X chỗ" + Total + Expandable List) — ZERO overlap with map or bottom nav
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = pillBg.copy(alpha = 0.97f),
-            shadowElevation = 10.dp,
+            shape = RoundedCornerShape(22.dp),
+            color = pillBg,
+            shadowElevation = 6.dp,
             modifier = Modifier
-                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp)
-                .padding(bottom = 92.dp)
-                .border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, cardBorder, RoundedCornerShape(22.dp))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Drag Handle
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
@@ -334,19 +490,18 @@ fun StatsMapTab(
                         .background(if (isDarkTheme) Color(0xFF394D43) else Color(0xFFD2DDD3))
                 )
 
-                // Summary header row
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { sheetExpanded = !sheetExpanded }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${clusters.size} chỗ",
-                            fontSize = 15.5.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -383,7 +538,7 @@ fun StatsMapTab(
                         text = pinningMessage ?: "",
                         fontSize = 11.sp,
                         color = if (isDarkTheme) AmberWarningDark else AmberWarning,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                     )
                 }
 
@@ -393,7 +548,7 @@ fun StatsMapTab(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
+                                .padding(14.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -403,6 +558,7 @@ fun StatsMapTab(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Button(
+                                enabled = !isPinning,
                                 onClick = {
                                     if (!hasLocationPermission) {
                                         permissionLauncher.launch(
@@ -413,8 +569,12 @@ fun StatsMapTab(
                                         )
                                     } else {
                                         scope.launch {
-                                            val loc = TransactionLocationStore.getLastKnownLocation(context)
+                                            isPinning = true
+                                            val loc = withContext(Dispatchers.IO) {
+                                                TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                                            }
                                             if (loc == null) {
+                                                isPinning = false
                                                 pinningMessage = "Hãy bật GPS trên thiết bị rồi thử lại."
                                                 return@launch
                                             }
@@ -422,13 +582,15 @@ fun StatsMapTab(
                                                 filteredExpenses.firstOrNull()?.let { latestTx ->
                                                     TransactionLocationStore.captureAndSaveForTransaction(
                                                         context = context,
-                                                        txId = latestTx.id
+                                                        txId = latestTx.id,
+                                                        locationOverride = loc
                                                     )
                                                 }
                                             }
+                                            isPinning = false
                                             onMetaUpdated()
                                             pinningMessage = null
-                                            mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 14.5, 450L)
+                                            mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 15.0, 450L)
                                         }
                                     }
                                 },
@@ -442,8 +604,11 @@ fun StatsMapTab(
                                 Icon(Icons.Rounded.AddLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (!hasLocationPermission) "Cấp quyền vị trí GPS"
-                                    else "Gắn GPS cho giao dịch gần nhất",
+                                    text = when {
+                                        isPinning -> "Đang lấy vị trí..."
+                                        !hasLocationPermission -> "Cấp quyền vị trí GPS"
+                                        else -> "Gắn GPS cho giao dịch gần nhất"
+                                    },
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -453,12 +618,13 @@ fun StatsMapTab(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 220.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .heightIn(max = 190.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             items(clusters, key = { it.id }) { cluster ->
                                 val active = selectedClusterId == cluster.id
+                                val txPreview = cluster.transactions.take(2).joinToString(", ") { it.title }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -470,27 +636,30 @@ fun StatsMapTab(
                                         )
                                         .clickable {
                                             selectedClusterId = cluster.id
-                                            mapView.controller.animateTo(cluster.center, 15.0, 400L)
+                                            mapView.controller.animateTo(cluster.center, 15.5, 400L)
                                         }
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(32.dp)
+                                                .size(30.dp)
                                                 .clip(CircleShape)
-                                                .background(if (isDarkTheme) Color(0xFF4757B8) else Color(0xFF5A67E8)),
+                                                .background(
+                                                    if (active) ForestPrimary
+                                                    else if (isDarkTheme) Color(0xFF4757B8) else Color(0xFF5A67E8)
+                                                ),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = "${cluster.transactions.size}",
-                                                fontSize = 12.sp,
+                                                fontSize = 11.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = Color.White
                                             )
@@ -504,9 +673,11 @@ fun StatsMapTab(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = "${cluster.transactions.size} giao dịch",
+                                                text = "${cluster.transactions.size} giao dịch · $txPreview",
                                                 fontSize = 10.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -526,6 +697,27 @@ fun StatsMapTab(
     }
 }
 
+private fun fitClustersInView(mapView: MapView, clusters: List<SpendingCluster>) {
+    if (clusters.isEmpty()) return
+    mapView.post {
+        runCatching {
+            if (clusters.size == 1) {
+                mapView.controller.setZoom(15.2)
+                mapView.controller.animateTo(clusters.first().center)
+            } else {
+                val points = clusters.map { it.center }
+                val box = BoundingBox.fromGeoPoints(points)
+                if (box.latitudeSpan > 0.0005 || box.longitudeSpan > 0.0005) {
+                    mapView.zoomToBoundingBox(box, true, 96)
+                } else {
+                    mapView.controller.setZoom(15.5)
+                    mapView.controller.animateTo(clusters.first().center)
+                }
+            }
+        }
+    }
+}
+
 private fun buildClusters(
     expenses: List<Transaction>,
     metaMap: Map<String, TransactionMeta>
@@ -536,14 +728,14 @@ private fun buildClusters(
         val m = metaMap[tx.id] ?: return@mapNotNull null
         val lat = m.latitude ?: return@mapNotNull null
         val lng = m.longitude ?: return@mapNotNull null
-        MappedTx(tx, lat, lng, m.placeName)
+        MappedTx(tx, lat, lng, m.displayPlace)
     }
 
-    // Group transactions within ~200m into clean map bubbles
+    // Group transactions within ~180m into clean map bubbles
     return mapped
         .groupBy { item ->
-            val latKey = (item.lat * 500.0).roundToInt()
-            val lngKey = (item.lng * 500.0).roundToInt()
+            val latKey = (item.lat * 550.0).roundToInt()
+            val lngKey = (item.lng * 550.0).roundToInt()
             "${latKey}_$lngKey"
         }
         .entries
@@ -568,9 +760,8 @@ private fun formatMapBubbleAmount(amount: Long): String {
     return when {
         amount >= 1_000_000L -> {
             val tr = amount.toDouble() / 1_000_000.0
-            val formatted = if (tr % 1.0 < 0.05) "${tr.toInt()}tr"
+            if (tr % 1.0 < 0.05) "${tr.toInt()}tr"
             else String.format("%.1ftr", tr).replace('.', ',')
-            formatted
         }
         amount >= 1_000L -> "${(amount / 1_000L)}k"
         else -> "$amount"
@@ -595,7 +786,6 @@ private fun createBubbleDrawable(
     val bitmap = Bitmap.createBitmap(totalPx, totalPx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
 
-    // Bubble fill (clean indigo-violet matching the screenshot style, or deep forest when selected)
     val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = if (isSelected) android.graphics.Color.parseColor("#234332")
@@ -604,7 +794,6 @@ private fun createBubbleDrawable(
     }
     canvas.drawCircle(cx, cy, radiusPx, fillPaint)
 
-    // Crisp white border ring
     val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = (if (isSelected) 3f else 2f) * density
@@ -612,7 +801,6 @@ private fun createBubbleDrawable(
     }
     canvas.drawCircle(cx, cy, radiusPx, strokePaint)
 
-    // Centered amount text
     val textSizeSp = if (diameterDp > 56f) 13.5f else if (diameterDp > 46f) 11.5f else 10.5f
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.WHITE
@@ -624,7 +812,6 @@ private fun createBubbleDrawable(
     textPaint.getTextBounds(amountText, 0, amountText.length, bounds)
     canvas.drawText(amountText, cx, cy + bounds.height() / 2f, textPaint)
 
-    // Dark transaction count badge at top-right when count > 1
     if (count > 1) {
         val bRadius = 9.5f * density
         val bx = cx + radiusPx * 0.72f

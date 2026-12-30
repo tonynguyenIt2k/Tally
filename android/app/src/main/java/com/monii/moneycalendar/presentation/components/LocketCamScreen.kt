@@ -57,13 +57,19 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.theme.ExpenseRedDark
 import com.monii.moneycalendar.presentation.theme.ForestPrimary
 import com.monii.moneycalendar.presentation.theme.IncomeGreenDark
+import com.monii.moneycalendar.util.LocationExpenseResolver
+import com.monii.moneycalendar.util.ResolvedLocationExpense
+import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
 import com.monii.moneycalendar.util.parseVietnameseTransaction
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
@@ -118,6 +124,21 @@ fun LocketCamScreen(
     var capturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var capturedSavedUri by remember { mutableStateOf<String?>(null) }
     var captionText by remember { mutableStateOf("") }
+    var nearbyVenue by remember { mutableStateOf<ResolvedLocationExpense?>(null) }
+
+    // Silently resolve nearby venue while camera is open (when location permission is already granted)
+    LaunchedEffect(Unit) {
+        if (TransactionLocationStore.hasLocationPermission(context)) {
+            val resolved = withContext(Dispatchers.IO) {
+                val loc = TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                    ?: return@withContext null
+                LocationExpenseResolver.resolveBlocking(context, loc.latitude, loc.longitude)
+            }
+            if (resolved?.bestLabel != null) {
+                nearbyVenue = resolved
+            }
+        }
+    }
 
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
@@ -563,35 +584,82 @@ fun LocketCamScreen(
                     // Live parsed preview chip under captured square photo
                     if (capturedBitmap != null && onQuickSaveTransaction != null) {
                         if (parsedCaption != null) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF1E3226))
-                                    .border(1.dp, Color(0xFF3A624A), CircleShape)
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            val smartCategory = if (parsedCaption.category == TransactionCategory.OTHER &&
+                                nearbyVenue?.isHighConfidenceVenue == true
                             ) {
-                                Text(
-                                    text = "${parsedCaption.category.labelVi} · ${parsedCaption.title}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFE5F4E9)
-                                )
-                                Text(
-                                    text = "${if (parsedCaption.type == TransactionType.EXPENSE) "-" else "+"}${formatVnd(parsedCaption.amountVnd)}",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = if (parsedCaption.type == TransactionType.EXPENSE) ExpenseRedDark else IncomeGreenDark
-                                )
+                                nearbyVenue?.inferredCategory ?: parsedCaption.category
+                            } else parsedCaption.category
+                            val smartTitle = if (parsedCaption.title.equals("Khác", ignoreCase = true) &&
+                                !nearbyVenue?.placeName.isNullOrBlank()
+                            ) {
+                                nearbyVenue?.placeName ?: parsedCaption.title
+                            } else parsedCaption.title
+
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF1E3226))
+                                        .border(1.dp, Color(0xFF3A624A), CircleShape)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "${smartCategory.labelVi} · $smartTitle",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFE5F4E9)
+                                    )
+                                    Text(
+                                        text = "${if (parsedCaption.type == TransactionType.EXPENSE) "-" else "+"}${formatVnd(parsedCaption.amountVnd)}",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (parsedCaption.type == TransactionType.EXPENSE) ExpenseRedDark else IncomeGreenDark
+                                    )
+                                }
+                                nearbyVenue?.bestLabel?.let { place ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color(0xFFF6D16C),
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Text(
+                                            text = place,
+                                            fontSize = 11.sp,
+                                            color = Color(0xFFBFD4C7),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         } else {
-                            Text(
-                                text = "Gõ kèm số tiền (VD: Phở bò 50k) để lưu thẳng lên lịch, hoặc bấm Dùng ảnh.",
-                                fontSize = 11.5.sp,
-                                color = Color(0xFF9EB5A7),
-                                textAlign = TextAlign.Center
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Gõ kèm số tiền (VD: Phở bò 50k) để lưu thẳng lên lịch, hoặc bấm Dùng ảnh.",
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF9EB5A7),
+                                    textAlign = TextAlign.Center
+                                )
+                                nearbyVenue?.bestLabel?.let { place ->
+                                    Text(
+                                        text = "Vị trí hiện tại: $place",
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFFF6D16C)
+                                    )
+                                }
+                            }
                         }
                     } else if (!cameraError.isNullOrBlank()) {
                         Text(
@@ -718,15 +786,32 @@ fun LocketCamScreen(
                                 if (saved == null) {
                                     cameraError = "Không lưu được ảnh vào bộ nhớ máy."
                                 } else if (onQuickSaveTransaction != null && parsedCaption != null) {
+                                    val venue = nearbyVenue
+                                    val useVenueCategory = parsedCaption.type == TransactionType.EXPENSE &&
+                                        parsedCaption.category == TransactionCategory.OTHER &&
+                                        venue?.isHighConfidenceVenue == true
+                                    val finalCategory = if (useVenueCategory) {
+                                        venue?.inferredCategory ?: parsedCaption.category
+                                    } else parsedCaption.category
+                                    val finalTitle = if (parsedCaption.title.equals("Khác", ignoreCase = true) &&
+                                        !venue?.placeName.isNullOrBlank()
+                                    ) {
+                                        venue?.placeName ?: parsedCaption.title
+                                    } else if (parsedCaption.title.equals("Khác", ignoreCase = true) && useVenueCategory) {
+                                        finalCategory.labelVi
+                                    } else parsedCaption.title
+                                    val finalNote = if (!venue?.bestLabel.isNullOrBlank()) {
+                                        "Chụp nhanh Tally Cam · ${venue?.bestLabel}"
+                                    } else "Chụp nhanh Tally Cam"
                                     onQuickSaveTransaction(
                                         Transaction(
                                             id = UUID.randomUUID().toString(),
-                                            title = parsedCaption.title,
+                                            title = finalTitle.take(60),
                                             amountVnd = parsedCaption.amountVnd,
                                             type = parsedCaption.type,
-                                            category = parsedCaption.category,
+                                            category = finalCategory,
                                             date = selectedDate,
-                                            note = "Chụp nhanh Tally Cam",
+                                            note = finalNote,
                                             photoUri = saved
                                         )
                                     )

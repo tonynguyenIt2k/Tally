@@ -30,6 +30,9 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.TransactionCategory
+import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.bills.BillsScreen
 import com.monii.moneycalendar.presentation.calendar.CalendarExtrasViewModel
 import com.monii.moneycalendar.presentation.calendar.CalendarScreen
@@ -133,10 +136,59 @@ fun MoniiNavGraph(
     // Bottom sheets state (matching MoniiApp.tsx)
     var detailDate by remember { mutableStateOf<LocalDate?>(null) }
     var addSheetState by remember { mutableStateOf<Triple<LocalDate, Boolean, String?>?>(null) }
+    var editingTx by remember { mutableStateOf<Transaction?>(null) }
+    var isStatsMapActive by remember { mutableStateOf(false) }
     var showLocketCam by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showGallerySheet by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    val saveWithLocationEnrichment: (Transaction) -> Unit = { tx ->
+        calendarViewModel.addTransaction(tx)
+        sessionViewModel.pushTransactionToCloud(tx)
+        sessionViewModel.selectDate(tx.date)
+        scope.launch(Dispatchers.IO) {
+            val (_, resolved) = TransactionLocationStore.captureAndResolve(context, tx.id)
+            if (resolved != null) {
+                val shouldUpgradeCat = tx.type == TransactionType.EXPENSE &&
+                    tx.category == TransactionCategory.OTHER &&
+                    resolved.isHighConfidenceVenue
+                val nextCategory = if (shouldUpgradeCat) resolved.inferredCategory ?: tx.category else tx.category
+                val isGenericTitle = tx.title.equals("Khác", ignoreCase = true) ||
+                    tx.title.equals("Chuyển khoản khác", ignoreCase = true)
+                val nextTitle = if (isGenericTitle && !resolved.placeName.isNullOrBlank()) {
+                    resolved.placeName
+                } else if (isGenericTitle && shouldUpgradeCat) {
+                    nextCategory.labelVi
+                } else {
+                    tx.title
+                }
+                val venue = resolved.bestLabel
+                val nextNote = if (!venue.isNullOrBlank() &&
+                    !(tx.note?.contains(venue, ignoreCase = true) == true)
+                ) {
+                    if (tx.note.isNullOrBlank()) venue else "${tx.note} · $venue"
+                } else {
+                    tx.note
+                }
+                val enriched = tx.copy(
+                    title = nextTitle.take(60),
+                    category = nextCategory,
+                    note = nextNote
+                )
+                if (enriched != tx) {
+                    calendarViewModel.addTransaction(enriched)
+                    sessionViewModel.pushTransactionToCloud(enriched)
+                }
+            }
+        }
+    }
+
+    val deleteTxCompletely: (String) -> Unit = { id ->
+        calendarViewModel.deleteTransaction(id)
+        sessionViewModel.deleteTransactionFromCloud(id)
+        TransactionLocationStore.deleteMeta(context, id)
+    }
 
     LaunchedEffect(Unit) {
         val result = AppUpdateChecker.checkForUpdate()
@@ -265,7 +317,10 @@ fun MoniiNavGraph(
                     composable(MoniiRoute.Stats.route) {
                         StatsScreen(
                             currentMonth = session.currentMonth,
-                            isDarkTheme = isDark
+                            isDarkTheme = isDark,
+                            onMapTabVisibilityChanged = { isStatsMapActive = it },
+                            onEditTransaction = { tx -> editingTx = tx },
+                            onDeleteTransaction = deleteTxCompletely
                         )
                     }
                     composable(MoniiRoute.Profile.route) {
@@ -287,38 +342,41 @@ fun MoniiNavGraph(
             }
         }
 
-        // Floating Dual Quick-Add Buttons (Camera & Mic) — exact MoniiApp.tsx styling
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(end = 14.dp, bottom = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
+        // Floating Dual Quick-Add Buttons (Camera & Mic) — hidden on Stats Map tab to avoid overlapping summary card
+        val onStatsRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Stats.route } == true
+        if (!(onStatsRoute && isStatsMapActive)) {
+            Column(
                 modifier = Modifier
-                    .size(48.dp)
-                    .shadow(8.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xFF365443))
-                    .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
-                    .clickable { showLocketCam = true },
-                contentAlignment = Alignment.Center
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 14.dp, bottom = 84.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Rounded.CameraAlt, contentDescription = "Chụp ảnh hóa đơn", tint = Color.White, modifier = Modifier.size(20.dp))
-            }
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xFF365443))
+                        .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                        .clickable { showLocketCam = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = "Chụp ảnh hóa đơn", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
 
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .shadow(8.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xFF365443))
-                    .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
-                    .clickable { showVoiceSheet = true },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = "Ghi nhanh bằng giọng nói", tint = Color.White, modifier = Modifier.size(20.dp))
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color(0xFF365443))
+                        .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                        .clickable { showVoiceSheet = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Mic, contentDescription = "Ghi nhanh bằng giọng nói", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
         }
 
@@ -384,13 +442,30 @@ fun MoniiNavGraph(
                 transactions = dayTxs,
                 isDarkTheme = isDark,
                 onDismiss = { detailDate = null },
-                onDeleteTx = { id ->
-                    calendarViewModel.deleteTransaction(id)
-                    sessionViewModel.deleteTransactionFromCloud(id)
+                onDeleteTx = deleteTxCompletely,
+                onEditTx = { tx ->
+                    detailDate = null
+                    editingTx = tx
                 },
                 onAddForDay = { targetDate ->
                     detailDate = null
                     addSheetState = Triple(targetDate, false, null)
+                }
+            )
+        }
+
+        editingTx?.let { target ->
+            AddTransactionSheet(
+                defaultDate = target.date,
+                openPhotoMode = false,
+                isDarkTheme = isDark,
+                editingTransaction = target,
+                onDismiss = { editingTx = null },
+                onSave = { updated ->
+                    calendarViewModel.addTransaction(updated)
+                    sessionViewModel.pushTransactionToCloud(updated)
+                    sessionViewModel.selectDate(updated.date)
+                    editingTx = null
                 }
             )
         }
@@ -403,12 +478,7 @@ fun MoniiNavGraph(
                 initialPhotoUri = initialPhoto,
                 onDismiss = { addSheetState = null },
                 onSave = { tx ->
-                    calendarViewModel.addTransaction(tx)
-                    sessionViewModel.pushTransactionToCloud(tx)
-                    scope.launch(Dispatchers.IO) {
-                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
-                    }
-                    sessionViewModel.selectDate(tx.date)
+                    saveWithLocationEnrichment(tx)
                     addSheetState = null
                 }
             )
@@ -423,12 +493,7 @@ fun MoniiNavGraph(
                     addSheetState = Triple(session.selectedDate, true, uri)
                 },
                 onQuickSaveTransaction = { tx ->
-                    calendarViewModel.addTransaction(tx)
-                    sessionViewModel.pushTransactionToCloud(tx)
-                    scope.launch(Dispatchers.IO) {
-                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
-                    }
-                    sessionViewModel.selectDate(tx.date)
+                    saveWithLocationEnrichment(tx)
                     showLocketCam = false
                 }
             )
@@ -440,12 +505,7 @@ fun MoniiNavGraph(
                 isDarkTheme = isDark,
                 onDismiss = { showVoiceSheet = false },
                 onSave = { tx ->
-                    calendarViewModel.addTransaction(tx)
-                    sessionViewModel.pushTransactionToCloud(tx)
-                    scope.launch(Dispatchers.IO) {
-                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
-                    }
-                    sessionViewModel.selectDate(tx.date)
+                    saveWithLocationEnrichment(tx)
                     showVoiceSheet = false
                 }
             )

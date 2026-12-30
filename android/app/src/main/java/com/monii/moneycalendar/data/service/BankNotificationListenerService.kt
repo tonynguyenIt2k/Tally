@@ -11,6 +11,8 @@ import com.monii.moneycalendar.data.local.TransactionDao
 import com.monii.moneycalendar.data.mapper.toEntity
 import com.monii.moneycalendar.data.remote.TallyFirebase
 import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.TransactionCategory
+import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.util.BankNotificationParser
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
@@ -97,6 +99,9 @@ object BankAutoTrackPrefs {
  * Listens for bank & e-wallet balance-change notifications (when the user explicitly
  * grants Notification Access in Android Settings) and automatically saves them into
  * Room DB + Cloud Firestore.
+ *
+ * Uses nearby GPS venue detection to enrich generic bank transfer entries with the
+ * real place name and likely expense category.
  */
 class BankNotificationListenerService : NotificationListenerService() {
 
@@ -131,7 +136,7 @@ class BankNotificationListenerService : NotificationListenerService() {
                     applicationContext,
                     BankListenerEntryPoint::class.java
                 )
-                val tx = Transaction(
+                val baseTx = Transaction(
                     id = UUID.randomUUID().toString(),
                     title = parsed.title,
                     amountVnd = parsed.amountVnd,
@@ -140,16 +145,55 @@ class BankNotificationListenerService : NotificationListenerService() {
                     date = LocalDate.now(),
                     note = "Tự ghi từ ${parsed.sourceLabel}"
                 )
-                entryPoint.transactionDao().upsert(tx.toEntity(synced = false))
-                TransactionLocationStore.captureAndSaveForTransaction(
+                // Persist immediately so we never miss a notification even offline
+                entryPoint.transactionDao().upsert(baseTx.toEntity(synced = false))
+
+                // Enrich with fresh GPS + nearby venue / category resolution
+                val (_, resolved) = TransactionLocationStore.captureAndResolve(
                     context = applicationContext,
-                    txId = tx.id,
+                    txId = baseTx.id,
                     fallbackPlace = parsed.sourceLabel
                 )
 
+                val upgradedTx = if (resolved != null) {
+                    val shouldUpgradeCategory = baseTx.type == TransactionType.EXPENSE &&
+                        baseTx.category == TransactionCategory.OTHER &&
+                        resolved.isHighConfidenceVenue
+                    val nextCategory = if (shouldUpgradeCategory) {
+                        resolved.inferredCategory ?: baseTx.category
+                    } else {
+                        baseTx.category
+                    }
+                    val isGenericTitle = baseTx.title.equals("Chuyển khoản khác", ignoreCase = true) ||
+                        baseTx.title.equals("Khác", ignoreCase = true) ||
+                        baseTx.title.equals("Thanh toán", ignoreCase = true)
+                    val nextTitle = if (isGenericTitle && !resolved.placeName.isNullOrBlank()) {
+                        resolved.placeName
+                    } else if (isGenericTitle && shouldUpgradeCategory) {
+                        nextCategory.labelVi
+                    } else {
+                        baseTx.title
+                    }
+                    val venueLabel = resolved.bestLabel
+                    val nextNote = if (!venueLabel.isNullOrBlank() &&
+                        !venueLabel.equals(parsed.sourceLabel, ignoreCase = true)
+                    ) {
+                        "Tự ghi từ ${parsed.sourceLabel} · $venueLabel"
+                    } else {
+                        baseTx.note
+                    }
+                    baseTx.copy(title = nextTitle.take(60), category = nextCategory, note = nextNote)
+                } else {
+                    baseTx
+                }
+
+                if (upgradedTx != baseTx) {
+                    entryPoint.transactionDao().upsert(upgradedTx.toEntity(synced = false))
+                }
+
                 val uid = entryPoint.appPreferences().userState.value.firebaseUid
                 if (uid.isNotBlank()) {
-                    TallyFirebase.pushTransaction(applicationContext, uid, tx)
+                    TallyFirebase.pushTransaction(applicationContext, uid, upgradedTx)
                 }
             }
         }

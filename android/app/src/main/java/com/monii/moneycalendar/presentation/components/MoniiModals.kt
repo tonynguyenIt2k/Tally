@@ -24,6 +24,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -31,6 +41,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -43,13 +54,19 @@ import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.LocationExpenseResolver
+import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatFullDate
 import com.monii.moneycalendar.util.formatVnd
 import com.monii.moneycalendar.util.parseVietnameseTransaction
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.time.LocalDate
 import java.util.UUID
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,6 +142,163 @@ private fun PreviewSheetContainer(
     }
 }
 
+/**
+ * Reusable horizontal swipe row for transactions:
+ * - Swipe RIGHT to reveal / trigger "Sửa" (forest green)
+ * - Swipe LEFT to reveal / trigger "Xóa" (crimson red)
+ * - Tap the row directly to open Edit when closed, or snap shut when open.
+ */
+@Composable
+fun SwipeableTransactionRow(
+    keyId: String,
+    isDarkTheme: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    cornerRadiusDp: Int = 18,
+    content: @Composable () -> Unit
+) {
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val revealPx = with(density) { 82.dp.toPx() }
+    val snapThresholdPx = with(density) { 38.dp.toPx() }
+    val quickEditThresholdPx = with(density) { 142.dp.toPx() }
+    val quickDeleteThresholdPx = with(density) { 156.dp.toPx() }
+    val maxDragPx = with(density) { 176.dp.toPx() }
+
+    val offsetX = remember(keyId) { Animatable(0f) }
+    val shape = RoundedCornerShape(cornerRadiusDp.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .clipToBounds()
+    ) {
+        // Background action layer — only draw active side so edges never bleed at rest
+        if (offsetX.value > 1f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(ForestPrimary)
+                    .clickable {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            onEdit()
+                        }
+                    }
+                    .padding(start = 20.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = "Chỉnh sửa",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Sửa",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                }
+            }
+        } else if (offsetX.value < -1f) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color(0xFFC93D3D))
+                    .clickable {
+                        scope.launch {
+                            offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                            onDelete()
+                        }
+                    }
+                    .padding(end = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Xóa",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = "Xóa",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        // Foreground draggable content card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        scope.launch {
+                            val next = (offsetX.value + delta).coerceIn(-maxDragPx, maxDragPx)
+                            offsetX.snapTo(next)
+                        }
+                    },
+                    onDragStopped = {
+                        val cur = offsetX.value
+                        scope.launch {
+                            when {
+                                cur >= quickEditThresholdPx -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium))
+                                    onEdit()
+                                }
+                                cur >= snapThresholdPx -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    offsetX.animateTo(revealPx, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                                cur <= -quickDeleteThresholdPx -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    offsetX.animateTo(-maxDragPx, spring(stiffness = Spring.StiffnessMedium))
+                                    onDelete()
+                                }
+                                cur <= -snapThresholdPx -> {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    offsetX.animateTo(-revealPx, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                                else -> {
+                                    offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                                }
+                            }
+                        }
+                    }
+                )
+                .clickable {
+                    scope.launch {
+                        if (kotlin.math.abs(offsetX.value) > 6f) {
+                            offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMediumLow))
+                        } else {
+                            onEdit()
+                        }
+                    }
+                }
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 fun DayDetailSheet(
     date: LocalDate,
@@ -132,13 +306,16 @@ fun DayDetailSheet(
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onDeleteTx: (String) -> Unit,
-    onAddForDay: (LocalDate) -> Unit
+    onAddForDay: (LocalDate) -> Unit,
+    onEditTx: (Transaction) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val dayExpense = transactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountVnd }
     val dayIncome = transactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amountVnd }
     val expenseColor = if (isDarkTheme) ExpenseRedDark else ExpenseRed
     val incomeColor = if (isDarkTheme) IncomeGreenDark else IncomeGreen
     val borderColor = if (isDarkTheme) Color(0xFF2A3932) else Color(0xFFECF2EC)
+    val metaMap = remember(transactions) { TransactionLocationStore.getAllMeta(context) }
 
     PreviewSheetContainer(
         title = "Ngày ${date.dayOfMonth}/${date.monthValue}/${date.year}",
@@ -159,62 +336,125 @@ fun DayDetailSheet(
                 Text("Chưa có giao dịch nào trong ngày này.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Vuốt phải để sửa · Vuốt trái để xoá",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Chạm để chỉnh sửa",
+                    fontSize = 10.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                )
+            }
+
             transactions.forEach { tx ->
                 val isExp = tx.type == TransactionType.EXPENSE
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (isDarkTheme) Color(0xFF1E2924) else Color.White)
-                        .border(1.dp, borderColor, RoundedCornerShape(18.dp))
-                        .padding(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                val locMeta = metaMap[tx.id]
+                val placeLabel = locMeta?.displayPlace?.takeIf {
+                    !it.equals(tx.note, ignoreCase = true) &&
+                        !(tx.note?.contains(it, ignoreCase = true) == true)
+                }
+
+                SwipeableTransactionRow(
+                    keyId = tx.id,
+                    isDarkTheme = isDarkTheme,
+                    onEdit = { onEditTx(tx) },
+                    onDelete = { onDeleteTx(tx.id) }
                 ) {
-                    if (!tx.photoUri.isNullOrBlank()) {
-                        MealPhotoArtwork(
-                            photoUri = tx.photoUri,
-                            contentDescription = tx.title,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.dp, borderColor, RoundedCornerShape(12.dp))
-                        )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(categorySoftBg(tx.category.name)),
-                            contentAlignment = Alignment.Center
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(if (isDarkTheme) Color(0xFF1E2924) else Color.White)
+                            .border(1.dp, borderColor, RoundedCornerShape(18.dp))
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        if (!tx.photoUri.isNullOrBlank()) {
+                            MealPhotoArtwork(
+                                photoUri = tx.photoUri,
+                                contentDescription = tx.title,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(categorySoftBg(tx.category.name)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = tx.category.labelVi.take(2).uppercase(),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = categoryColor(tx.category.name)
+                                )
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = tx.category.labelVi.take(2).uppercase(),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = categoryColor(tx.category.name)
+                                tx.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaText = buildList {
+                                add(tx.category.labelVi)
+                                if (!placeLabel.isNullOrBlank()) add(placeLabel)
+                                else if (!tx.note.isNullOrBlank()) add(tx.note)
+                            }.joinToString(" · ")
+                            Text(
+                                metaText,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(tx.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        val meta = buildString {
-                            append(tx.category.labelVi)
-                            if (!tx.note.isNullOrBlank()) append(" · ${tx.note}")
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = "${if (isExp) "-" else "+"}${formatVnd(tx.amountVnd)}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (isExp) expenseColor else incomeColor
+                            )
+                            if (locMeta?.latitude != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = Color(0xFF5B6AE6),
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = locMeta.timeText ?: "GPS",
+                                        fontSize = 9.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
-                        Text(meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    Text(
-                        text = "${if (isExp) "-" else "+"}${formatVnd(tx.amountVnd)}",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isExp) expenseColor else incomeColor
-                    )
-
-                    IconButton(onClick = { onDeleteTx(tx.id) }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Xóa", tint = Color(0xFF9AA9A1), modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -240,19 +480,99 @@ fun AddTransactionSheet(
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
     onSave: (Transaction) -> Unit,
-    initialPhotoUri: String? = null
+    initialPhotoUri: String? = null,
+    editingTransaction: Transaction? = null
 ) {
     val context = LocalContext.current
-    var type by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var amountText by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(defaultDate) }
-    var title by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf(TransactionCategory.FOOD) }
-    var note by remember { mutableStateOf("") }
-    var selectedPreset by remember { mutableStateOf<String?>(null) }
-    var realPhotoUri by remember(initialPhotoUri) { mutableStateOf(initialPhotoUri) }
+    val scope = rememberCoroutineScope()
+    val isEditing = editingTransaction != null
+
+    val initialPreset = remember(editingTransaction?.photoUri) {
+        val uri = editingTransaction?.photoUri
+        if (uri != null && uri.startsWith("preset:")) uri.removePrefix("preset:") else null
+    }
+    val initialRealPhoto = remember(initialPhotoUri, editingTransaction?.photoUri) {
+        initialPhotoUri ?: editingTransaction?.photoUri?.takeIf { !it.startsWith("preset:") }
+    }
+
+    var type by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.type ?: TransactionType.EXPENSE)
+    }
+    var amountText by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.amountVnd?.toString().orEmpty())
+    }
+    var date by remember(editingTransaction?.id, defaultDate) {
+        mutableStateOf(editingTransaction?.date ?: defaultDate)
+    }
+    var title by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.title.orEmpty())
+    }
+    var category by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.category ?: TransactionCategory.FOOD)
+    }
+    var note by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.note.orEmpty())
+    }
+    var selectedPreset by remember(editingTransaction?.id) { mutableStateOf(initialPreset) }
+    var realPhotoUri by remember(initialPhotoUri, editingTransaction?.id) { mutableStateOf(initialRealPhoto) }
     var showLocketCam by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    var existingMeta by remember(editingTransaction?.id) {
+        mutableStateOf(editingTransaction?.let { TransactionLocationStore.getMeta(context, it.id) })
+    }
+    var isResolvingLocation by remember { mutableStateOf(false) }
+    var locationHint by remember { mutableStateOf<String?>(null) }
+
+    val locPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            scope.launch {
+                isResolvingLocation = true
+                locationHint = null
+                val loc = withContext(Dispatchers.IO) {
+                    TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                }
+                if (loc != null) {
+                    val resolved = withContext(Dispatchers.IO) {
+                        LocationExpenseResolver.resolveBlocking(context, loc.latitude, loc.longitude)
+                    }
+                    val label = resolved.bestLabel
+                    if (!label.isNullOrBlank()) {
+                        locationHint = label
+                        if (title.isBlank() && !resolved.placeName.isNullOrBlank()) {
+                            title = resolved.placeName
+                        }
+                        if (resolved.isHighConfidenceVenue && resolved.inferredCategory != null) {
+                            category = resolved.inferredCategory
+                        }
+                        if (note.isBlank() || note.startsWith("Chụp nhanh")) {
+                            note = if (note.isBlank()) label else "$note · $label"
+                        }
+                        editingTransaction?.let { tx ->
+                            val updatedMeta = TransactionLocationStore.captureAndSaveForTransaction(
+                                context = context,
+                                txId = tx.id,
+                                fallbackPlace = label,
+                                locationOverride = loc
+                            )
+                            existingMeta = updatedMeta
+                        }
+                    } else {
+                        locationHint = "Đã lấy GPS (${String.format("%.4f, %.4f", loc.latitude, loc.longitude)})"
+                    }
+                } else {
+                    locationHint = "Chưa lấy được GPS. Hãy bật Vị trí trên máy."
+                }
+                isResolvingLocation = false
+            }
+        } else {
+            locationHint = "Chưa cấp quyền vị trí."
+        }
+    }
 
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -301,7 +621,11 @@ fun AddTransactionSheet(
     }
 
     PreviewSheetContainer(
-        title = if (openPhotoMode) "Chụp / Ghi nhanh có ảnh" else "Thêm giao dịch mới",
+        title = when {
+            isEditing -> "Chỉnh sửa giao dịch"
+            openPhotoMode -> "Chụp / Ghi nhanh có ảnh"
+            else -> "Thêm giao dịch mới"
+        },
         subtitle = "Ngày ${formatFullDate(date)}",
         isDarkTheme = isDarkTheme,
         onDismiss = onDismiss
@@ -509,6 +833,127 @@ fun AddTransactionSheet(
             }
         }
 
+        // Smart GPS Location & Category Detection Pill
+        val detectFromGps: () -> Unit = {
+            if (!TransactionLocationStore.hasLocationPermission(context)) {
+                locPermLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            } else {
+                scope.launch {
+                    isResolvingLocation = true
+                    locationHint = null
+                    val loc = withContext(Dispatchers.IO) {
+                        val savedLat = existingMeta?.latitude
+                        val savedLng = existingMeta?.longitude
+                        if (savedLat != null && savedLng != null && isEditing) {
+                            // Re-resolve using saved GPS coordinates first for accuracy!
+                            android.location.Location("saved").apply {
+                                latitude = savedLat
+                                longitude = savedLng
+                            }
+                        } else {
+                            TransactionLocationStore.getBestLocation(context, allowFreshRequest = true)
+                        }
+                    }
+                    if (loc != null) {
+                        val resolved = withContext(Dispatchers.IO) {
+                            LocationExpenseResolver.resolveBlocking(context, loc.latitude, loc.longitude)
+                        }
+                        val label = resolved.bestLabel
+                        if (!label.isNullOrBlank()) {
+                            locationHint = if (resolved.inferredCategory != null) {
+                                "$label · ${resolved.inferredCategory.labelVi}"
+                            } else label
+                            if (title.isBlank() || title.equals("Khác", ignoreCase = true) ||
+                                title.equals("Chuyển khoản khác", ignoreCase = true)
+                            ) {
+                                title = resolved.placeName ?: label
+                            }
+                            if (resolved.isHighConfidenceVenue && resolved.inferredCategory != null) {
+                                category = resolved.inferredCategory
+                            }
+                            if (note.isBlank() || note.startsWith("Chụp nhanh") || note.startsWith("Tự ghi")) {
+                                if (!note.contains(label, ignoreCase = true)) {
+                                    note = if (note.isBlank()) label else "$note · $label"
+                                }
+                            }
+                            editingTransaction?.let { tx ->
+                                existingMeta = TransactionLocationStore.captureAndSaveForTransaction(
+                                    context = context,
+                                    txId = tx.id,
+                                    fallbackPlace = label,
+                                    locationOverride = loc
+                                )
+                            }
+                        } else {
+                            locationHint = "Đã lấy GPS nhưng chưa tìm thấy tên cửa hàng gần đây."
+                        }
+                    } else {
+                        locationHint = "Chưa lấy được GPS. Hãy bật Vị trí trên máy."
+                    }
+                    isResolvingLocation = false
+                }
+            }
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = if (isDarkTheme) Color(0xFF1D2A24) else Color(0xFFF2F7F3),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, if (isDarkTheme) Color(0xFF2B3D34) else Color(0xFFDCE8DF), RoundedCornerShape(14.dp))
+                .clickable(enabled = !isResolvingLocation) { detectFromGps() }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MyLocation,
+                    contentDescription = null,
+                    tint = if (isDarkTheme) Color(0xFF8ED19C) else ForestPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = locationHint ?: existingMeta?.displayPlace ?: "Xác định địa điểm & danh mục từ GPS",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isResolvingLocation) "Đang tìm quán/cửa hàng quanh bạn..."
+                        else "Chạm để tự nhận diện quán ăn, cà phê, cửa hàng gần nhất",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isResolvingLocation) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = ForestPrimary
+                    )
+                } else {
+                    Text(
+                        text = "Gợi ý",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = ForestPrimary
+                    )
+                }
+            }
+        }
+
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },
@@ -532,7 +977,7 @@ fun AddTransactionSheet(
                 val photo = realPhotoUri ?: selectedPreset?.let { "preset:$it" }
                 onSave(
                     Transaction(
-                        id = UUID.randomUUID().toString(),
+                        id = editingTransaction?.id ?: UUID.randomUUID().toString(),
                         title = finalTitle,
                         amountVnd = amount,
                         type = type,
@@ -540,7 +985,7 @@ fun AddTransactionSheet(
                         date = date,
                         note = note.trim().ifBlank { null },
                         photoUri = photo,
-                        isBillPayment = category == TransactionCategory.HOUSING
+                        isBillPayment = category == TransactionCategory.HOUSING || (editingTransaction?.isBillPayment == true)
                     )
                 )
             },
@@ -548,7 +993,11 @@ fun AddTransactionSheet(
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().height(48.dp)
         ) {
-            Text("Lưu giao dịch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = if (isEditing) "Cập nhật giao dịch" else "Lưu giao dịch",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
