@@ -232,7 +232,13 @@ object TallyFirebase {
 
     fun mapAuthErrorVi(error: Throwable): String {
         if (error is GetCredentialCancellationException) {
-            return "Bạn đã hủy đăng nhập Google."
+            val detail = error.message?.trim().orEmpty()
+            return if (detail.isBlank() || detail.contains("cancelled by the user", ignoreCase = true)) {
+                "Đăng nhập Google đã bị hủy hoặc bị Google từ chối do APK chưa gắn SHA-1/Android App trên Firebase Console. " +
+                    "Hãy thêm com.monii.moneycalendar + SHA-1 (in trong GitHub Release) vào Firebase Console, hoặc đăng nhập bằng Email/Mật khẩu bên dưới."
+            } else {
+                "Đăng nhập Google bị dừng ($detail). Nếu bảng chọn tài khoản tự đóng, hãy kiểm tra SHA-1 trong Firebase Console."
+            }
         }
         if (error is NoCredentialException) {
             return "Chưa tìm thấy tài khoản Google khả dụng hoặc APK chưa gắn SHA-1 trong Firebase Console. Bạn có thể đăng nhập bằng Email/Mật khẩu hoặc dùng chế độ Offline."

@@ -44,7 +44,14 @@ import com.monii.moneycalendar.presentation.session.SessionUiState
 import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.stats.StatsScreen
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppUpdateChecker
+import com.monii.moneycalendar.util.AppUpdateInfo
+import com.monii.moneycalendar.util.TransactionLocationStore
+import com.monii.moneycalendar.util.UpdateAvailableDialog
+import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatMonthLabel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 enum class MoniiRoute(val route: String, val label: String, val icon: ImageVector) {
@@ -80,6 +87,7 @@ fun MoniiNavGraph(
     }
 
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     if (!session.isLoggedIn) {
         LoginScreen(
@@ -124,9 +132,20 @@ fun MoniiNavGraph(
 
     // Bottom sheets state (matching MoniiApp.tsx)
     var detailDate by remember { mutableStateOf<LocalDate?>(null) }
-    var addSheetState by remember { mutableStateOf<Pair<LocalDate, Boolean>?>(null) }
+    var addSheetState by remember { mutableStateOf<Triple<LocalDate, Boolean, String?>?>(null) }
+    var showLocketCam by remember { mutableStateOf(false) }
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showGallerySheet by remember { mutableStateOf(false) }
+    var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        val result = AppUpdateChecker.checkForUpdate()
+        if (result is UpdateCheckResult.UpdateAvailable &&
+            !AppUpdateChecker.isDismissed(context, result.info.latestTag)
+        ) {
+            pendingUpdate = result.info
+        }
+    }
 
     val navigateToTab: (String) -> Unit = { route ->
         navController.navigate(route) {
@@ -283,7 +302,7 @@ fun MoniiNavGraph(
                     .clip(CircleShape)
                     .background(Color(0xFF365443))
                     .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
-                    .clickable { addSheetState = session.selectedDate to true },
+                    .clickable { showLocketCam = true },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(Icons.Rounded.CameraAlt, contentDescription = "Chụp ảnh hóa đơn", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -371,22 +390,46 @@ fun MoniiNavGraph(
                 },
                 onAddForDay = { targetDate ->
                     detailDate = null
-                    addSheetState = targetDate to false
+                    addSheetState = Triple(targetDate, false, null)
                 }
             )
         }
 
-        addSheetState?.let { (date, photoMode) ->
+        addSheetState?.let { (date, photoMode, initialPhoto) ->
             AddTransactionSheet(
                 defaultDate = date,
                 openPhotoMode = photoMode,
                 isDarkTheme = isDark,
+                initialPhotoUri = initialPhoto,
                 onDismiss = { addSheetState = null },
                 onSave = { tx ->
                     calendarViewModel.addTransaction(tx)
                     sessionViewModel.pushTransactionToCloud(tx)
+                    scope.launch(Dispatchers.IO) {
+                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
+                    }
                     sessionViewModel.selectDate(tx.date)
                     addSheetState = null
+                }
+            )
+        }
+
+        if (showLocketCam) {
+            LocketCamScreen(
+                selectedDate = session.selectedDate,
+                onDismiss = { showLocketCam = false },
+                onPhotoSelected = { uri ->
+                    showLocketCam = false
+                    addSheetState = Triple(session.selectedDate, true, uri)
+                },
+                onQuickSaveTransaction = { tx ->
+                    calendarViewModel.addTransaction(tx)
+                    sessionViewModel.pushTransactionToCloud(tx)
+                    scope.launch(Dispatchers.IO) {
+                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
+                    }
+                    sessionViewModel.selectDate(tx.date)
+                    showLocketCam = false
                 }
             )
         }
@@ -399,6 +442,9 @@ fun MoniiNavGraph(
                 onSave = { tx ->
                     calendarViewModel.addTransaction(tx)
                     sessionViewModel.pushTransactionToCloud(tx)
+                    scope.launch(Dispatchers.IO) {
+                        TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
+                    }
                     sessionViewModel.selectDate(tx.date)
                     showVoiceSheet = false
                 }
@@ -437,6 +483,21 @@ fun MoniiNavGraph(
                 onClose = {
                     sessionViewModel.closeTour()
                     navigateToTab(MoniiRoute.Calendar.route)
+                }
+            )
+        }
+
+        pendingUpdate?.let { info ->
+            UpdateAvailableDialog(
+                info = info,
+                isDarkTheme = isDark,
+                onDismissLater = {
+                    AppUpdateChecker.dismissTag(context, info.latestTag)
+                    pendingUpdate = null
+                },
+                onDownload = {
+                    AppUpdateChecker.openDownload(context, info.downloadUrl)
+                    pendingUpdate = null
                 }
             )
         }

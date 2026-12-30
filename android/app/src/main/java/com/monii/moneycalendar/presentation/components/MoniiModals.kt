@@ -1,14 +1,19 @@
 package com.monii.moneycalendar.presentation.components
 
+import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.provider.Settings
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -234,7 +239,8 @@ fun AddTransactionSheet(
     openPhotoMode: Boolean,
     isDarkTheme: Boolean,
     onDismiss: () -> Unit,
-    onSave: (Transaction) -> Unit
+    onSave: (Transaction) -> Unit,
+    initialPhotoUri: String? = null
 ) {
     val context = LocalContext.current
     var type by remember { mutableStateOf(TransactionType.EXPENSE) }
@@ -244,26 +250,37 @@ fun AddTransactionSheet(
     var category by remember { mutableStateOf(TransactionCategory.FOOD) }
     var note by remember { mutableStateOf("") }
     var selectedPreset by remember { mutableStateOf<String?>(null) }
-    var realPhotoUri by remember { mutableStateOf<String?>(null) }
+    var realPhotoUri by remember(initialPhotoUri) { mutableStateOf(initialPhotoUri) }
+    var showLocketCam by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    val cameraLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.TakePicturePreview()
-    ) { bitmap ->
-        if (bitmap != null) {
-            saveReceiptBitmap(context, bitmap)?.let { uri ->
-                realPhotoUri = uri
-                selectedPreset = null
-            }
-        }
-    }
     val galleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            realPhotoUri = uri.toString()
-            selectedPreset = null
+            val saved = copyGalleryPhotoToFile(context, uri)
+            if (saved != null) {
+                realPhotoUri = saved
+                selectedPreset = null
+                errorMsg = null
+            } else {
+                realPhotoUri = uri.toString()
+                selectedPreset = null
+            }
         }
+    }
+
+    if (showLocketCam) {
+        LocketCamScreen(
+            selectedDate = date,
+            onDismiss = { showLocketCam = false },
+            onPhotoSelected = { uri ->
+                realPhotoUri = uri
+                selectedPreset = null
+                errorMsg = null
+                showLocketCam = false
+            }
+        )
     }
 
     val categories = remember(type) {
@@ -417,8 +434,8 @@ fun AddTransactionSheet(
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable {
-                                runCatching { cameraLauncher.launch(null) }
-                                    .onFailure { errorMsg = "Không mở được camera trên thiết bị." }
+                                errorMsg = null
+                                showLocketCam = true
                             }
                         )
                         Text(
@@ -543,8 +560,10 @@ fun VoiceEntrySheet(
     onDismiss: () -> Unit,
     onSave: (Transaction) -> Unit
 ) {
+    val context = LocalContext.current
     var transcript by remember { mutableStateOf("Ăn trưa bún chả 45k") }
     var micNote by remember { mutableStateOf<String?>(null) }
+    var micDenied by remember { mutableStateOf(false) }
     val parsed = remember(transcript) { parseVietnameseTransaction(transcript) }
 
     val speechLauncher = rememberLauncherForActivityResult(
@@ -559,7 +578,7 @@ fun VoiceEntrySheet(
         }
     }
 
-    val startVoice: () -> Unit = {
+    val launchSpeechIntent: () -> Unit = {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
@@ -570,7 +589,34 @@ fun VoiceEntrySheet(
         } catch (_: ActivityNotFoundException) {
             micNote = "Thiết bị chưa hỗ trợ ghi âm trực tiếp — hãy nhập hoặc chọn mẫu bên dưới."
         } catch (_: SecurityException) {
-            micNote = "Chưa có quyền microphone — bạn vẫn có thể nhập nhanh câu lệnh."
+            micDenied = true
+            micNote = "Chưa có quyền microphone — hãy cấp quyền trong Cài đặt."
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            micDenied = false
+            micNote = null
+            launchSpeechIntent()
+        } else {
+            micDenied = true
+            micNote = "Bạn chưa cấp quyền microphone. Hãy cho phép quyền hoặc nhập câu bên dưới."
+        }
+    }
+
+    val startVoice: () -> Unit = {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            micDenied = false
+            launchSpeechIntent()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -598,6 +644,18 @@ fun VoiceEntrySheet(
             Text("Chạm micro để nói hoặc chỉnh sửa câu bên dưới", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (!micNote.isNullOrBlank()) {
                 Text(micNote ?: "", fontSize = 11.sp, color = if (isDarkTheme) AmberWarningDark else AmberWarning)
+            }
+            if (micDenied) {
+                TextButton(
+                    onClick = {
+                        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                            data = Uri.fromParts("package", context.packageName, null)
+                        }
+                        runCatching { context.startActivity(intent) }
+                    }
+                ) {
+                    Text("Mở Cài đặt cấp quyền Micro", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
@@ -770,11 +828,19 @@ fun PhotoGallerySheet(
     }
 }
 
-private fun saveReceiptBitmap(context: Context, bitmap: Bitmap): String? {
+private fun copyGalleryPhotoToFile(context: Context, uri: Uri): String? {
     return runCatching {
-        val dir = File(context.filesDir, "receipts").apply { mkdirs() }
-        val file = File(dir, "receipt_${System.currentTimeMillis()}.jpg")
-        FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 85, out) }
-        Uri.fromFile(file).toString()
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            val decoded = BitmapFactory.decodeStream(stream) ?: return@runCatching null
+            val side = minOf(decoded.width, decoded.height)
+            val x = (decoded.width - side) / 2
+            val y = (decoded.height - side) / 2
+            val squared = Bitmap.createBitmap(decoded, x, y, side, side)
+            val finalBmp = if (side > 1080) Bitmap.createScaledBitmap(squared, 1080, 1080, true) else squared
+            val dir = File(context.filesDir, "receipts").apply { mkdirs() }
+            val file = File(dir, "gallery_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(file).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out) }
+            Uri.fromFile(file).toString()
+        }
     }.getOrNull()
 }

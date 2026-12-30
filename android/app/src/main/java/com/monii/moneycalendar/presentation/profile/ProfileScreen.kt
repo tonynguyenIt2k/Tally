@@ -1,5 +1,7 @@
 package com.monii.moneycalendar.presentation.profile
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,16 +21,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.monii.moneycalendar.BuildConfig
+import com.monii.moneycalendar.data.service.BankAutoTrackPrefs
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppUpdateChecker
+import com.monii.moneycalendar.util.AppUpdateInfo
+import com.monii.moneycalendar.util.UpdateAvailableDialog
+import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatVnd
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun ProfileScreen(
@@ -39,6 +52,9 @@ fun ProfileScreen(
     onSignOut: () -> Unit,
     viewModel: ProfileViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var name by remember(state.settings.userName) { mutableStateOf(state.settings.userName) }
     var limit by remember(state.settings.monthlyLimitVnd) { mutableStateOf(state.settings.monthlyLimitVnd.toString()) }
@@ -46,11 +62,49 @@ fun ProfileScreen(
     var high by remember(state.settings.highThresholdVnd) { mutableStateOf(state.settings.highThresholdVnd.toString()) }
     var savedFlash by remember { mutableStateOf(false) }
 
+    // Bank notification auto-tracking state (refreshed when returning from Android Settings)
+    var notifAccessGranted by remember { mutableStateOf(BankAutoTrackPrefs.isNotificationAccessGranted(context)) }
+    var autoTrackEnabled by remember { mutableStateOf(BankAutoTrackPrefs.isEnabled(context)) }
+    var autoDetectedCount by remember { mutableIntStateOf(BankAutoTrackPrefs.getDetectedCount(context)) }
+    var autoLastSummary by remember { mutableStateOf(BankAutoTrackPrefs.getLastSummary(context)) }
+
+    // Manual update checker state
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var foundUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notifAccessGranted = BankAutoTrackPrefs.isNotificationAccessGranted(context)
+                autoDetectedCount = BankAutoTrackPrefs.getDetectedCount(context)
+                autoLastSummary = BankAutoTrackPrefs.getLastSummary(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(savedFlash) {
         if (savedFlash) {
             delay(1_800L)
             savedFlash = false
         }
+    }
+
+    foundUpdate?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            isDarkTheme = isDarkTheme,
+            onDismissLater = {
+                AppUpdateChecker.dismissTag(context, info.latestTag)
+                foundUpdate = null
+            },
+            onDownload = {
+                AppUpdateChecker.openDownload(context, info.downloadUrl)
+                foundUpdate = null
+            }
+        )
     }
 
     val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
@@ -187,6 +241,93 @@ fun ProfileScreen(
             }
         }
 
+        // Automatic Bank Transfer Notification Tracking Card
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Tự động ghi chuyển khoản", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                !notifAccessGranted -> "Chưa cấp quyền đọc thông báo"
+                                autoTrackEnabled -> "Đang hoạt động · Đã tự ghi $autoDetectedCount giao dịch"
+                                else -> "Đang tắt tạm thời"
+                            },
+                            fontSize = 11.sp,
+                            color = when {
+                                !notifAccessGranted -> if (isDarkTheme) AmberWarningDark else AmberWarning
+                                autoTrackEnabled -> if (isDarkTheme) Color(0xFF8ED19C) else ForestPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Switch(
+                        checked = autoTrackEnabled && notifAccessGranted,
+                        onCheckedChange = { checked ->
+                            if (!notifAccessGranted) {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                                }
+                            } else {
+                                autoTrackEnabled = checked
+                                BankAutoTrackPrefs.setEnabled(context, checked)
+                            }
+                        }
+                    )
+                }
+
+                Text(
+                    text = "Tự đọc thông báo biến động số dư từ VCB, MB, Techcombank, BIDV, ACB, TPBank, VPBank, MoMo, ZaloPay... rồi xếp loại Đổ xăng, Ăn vặt, Cà phê, Mua sắm, Hóa đơn hoặc Khác.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (autoLastSummary.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isDarkTheme) Color(0xFF1F2E26) else Color(0xFFF0F7F0))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Gần nhất: $autoLastSummary",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) Color(0xFFBDE3C4) else Color(0xFF284F37)
+                        )
+                    }
+                }
+
+                if (!notifAccessGranted) {
+                    Button(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth().height(44.dp)
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Cấp quyền đọc thông báo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
         // Data & Sync Actions Card
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -208,6 +349,46 @@ fun ProfileScreen(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                ProfileActionPill(
+                    label = if (checkingUpdate) "Đang kiểm tra bản cập nhật..."
+                    else "Kiểm tra cập nhật (v${BuildConfig.VERSION_NAME})",
+                    icon = Icons.Rounded.SystemUpdate,
+                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
+                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    onClick = {
+                        if (checkingUpdate) return@ProfileActionPill
+                        checkingUpdate = true
+                        updateStatusText = null
+                        scope.launch {
+                            when (val res = AppUpdateChecker.checkForUpdate()) {
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    foundUpdate = res.info
+                                    updateStatusText = "Đã có bản mới: ${res.info.latestTag}"
+                                }
+                                is UpdateCheckResult.UpToDate -> {
+                                    updateStatusText = "Bạn đang dùng bản mới nhất (v${res.currentVersion})."
+                                }
+                                UpdateCheckResult.NotConfigured -> {
+                                    updateStatusText = "Bản APK này chưa gắn repo GitHub để kiểm tra cập nhật."
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    updateStatusText = res.message
+                                }
+                            }
+                            checkingUpdate = false
+                        }
+                    }
+                )
+
+                if (!updateStatusText.isNullOrBlank()) {
+                    Text(
+                        text = updateStatusText ?: "",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     )
                 }
 

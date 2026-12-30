@@ -60,6 +60,8 @@ jobs:
 
       - name: Compile Android Kotlin & Resources
         working-directory: android
+        env:
+          GITHUB_REPO: ${{ github.repository }}
         run: |
           set -o pipefail
           if ! gradle compileDebugKotlin processDebugResources --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-compile.log; then
@@ -186,6 +188,7 @@ jobs:
         env:
           APP_VERSION_NAME: ${{ steps.version.outputs.version_name }}
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          GITHUB_REPO: ${{ github.repository }}
           KEYSTORE_PATH: release.jks
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}

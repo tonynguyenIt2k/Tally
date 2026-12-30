@@ -1,36 +1,55 @@
 package com.monii.moneycalendar.presentation.stats
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.TrendingDown
-import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.TransactionCategory
+import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatCompactVnd
 import com.monii.moneycalendar.util.formatVnd
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.YearMonth
+
+private enum class StatsSubTab(val label: String) {
+    CATEGORY("Danh mục"),
+    CALENDAR("Lịch"),
+    MAP("Bản đồ")
+}
 
 @Composable
 fun StatsScreen(
@@ -43,6 +62,82 @@ fun StatsScreen(
     }
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var activeSubTab by remember { mutableStateOf(StatsSubTab.CATEGORY) }
+    var selectedCategory by remember { mutableStateOf<TransactionCategory?>(null) }
+    var metaVersion by remember { mutableIntStateOf(0) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        // 3-Segment Switcher: Danh mục | Lịch | Bản đồ
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp)
+                .clip(CircleShape)
+                .background(if (isDarkTheme) Color(0xFF1D2823) else Color(0xFFE9EEF0))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            StatsSubTab.entries.forEach { tab ->
+                val active = activeSubTab == tab
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .background(
+                            if (active) (if (isDarkTheme) Color(0xFF2D4337) else Color.White)
+                            else Color.Transparent
+                        )
+                        .clickable { activeSubTab = tab }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tab.label,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        when (activeSubTab) {
+            StatsSubTab.CATEGORY -> StatsCategoryTab(
+                currentMonth = currentMonth,
+                state = state,
+                isDarkTheme = isDarkTheme
+            )
+            StatsSubTab.CALENDAR -> StatsHeatmapCalendarTab(
+                currentMonth = currentMonth,
+                transactions = state.transactions,
+                selectedCategory = selectedCategory,
+                onSelectCategory = { selectedCategory = it },
+                metaVersion = metaVersion,
+                onMetaUpdated = { metaVersion++ },
+                isDarkTheme = isDarkTheme
+            )
+            StatsSubTab.MAP -> StatsMapTab(
+                transactions = state.transactions,
+                selectedCategory = selectedCategory,
+                onSelectCategory = { selectedCategory = it },
+                metaVersion = metaVersion,
+                onMetaUpdated = { metaVersion++ },
+                isDarkTheme = isDarkTheme
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatsCategoryTab(
+    currentMonth: YearMonth,
+    state: StatsUiState,
+    isDarkTheme: Boolean
+) {
     val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
     val expenseColor = if (isDarkTheme) ExpenseRedDark else ExpenseRed
     val incomeColor = if (isDarkTheme) IncomeGreenDark else IncomeGreen
@@ -50,10 +145,9 @@ fun StatsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 116.dp),
+            .padding(top = 6.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // KPI Duo
@@ -222,4 +316,428 @@ fun StatsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun StatsHeatmapCalendarTab(
+    currentMonth: YearMonth,
+    transactions: List<Transaction>,
+    selectedCategory: TransactionCategory?,
+    onSelectCategory: (TransactionCategory?) -> Unit,
+    metaVersion: Int,
+    onMetaUpdated: () -> Unit,
+    isDarkTheme: Boolean
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var showCategoryMenu by remember { mutableStateOf(false) }
+
+    val filteredExpenses = remember(transactions, selectedCategory) {
+        transactions.filter { tx ->
+            tx.type == TransactionType.EXPENSE &&
+                (selectedCategory == null || tx.category == selectedCategory)
+        }
+    }
+    val filteredTotal = remember(filteredExpenses) { filteredExpenses.sumOf { it.amountVnd } }
+    val dayTotals = remember(filteredExpenses) {
+        filteredExpenses.groupBy { it.date.dayOfMonth }.mapValues { (_, list) -> list.sumOf { it.amountVnd } }
+    }
+    val maxDayAmount = remember(dayTotals) { (dayTotals.values.maxOrNull() ?: 1L).coerceAtLeast(1L) }
+
+    var selectedDay by remember(currentMonth, filteredExpenses) {
+        mutableIntStateOf(
+            dayTotals.keys.maxOrNull() ?: currentMonth.lengthOfMonth().coerceAtMost(LocalDate.now().dayOfMonth)
+        )
+    }
+
+    val selectedDate = remember(currentMonth, selectedDay) {
+        currentMonth.atDay(selectedDay.coerceIn(1, currentMonth.lengthOfMonth()))
+    }
+    val selectedDayTxs = remember(filteredExpenses, selectedDate) {
+        filteredExpenses.filter { it.date == selectedDate }.sortedByDescending { it.amountVnd }
+    }
+    val selectedDayTotal = remember(selectedDayTxs) { selectedDayTxs.sumOf { it.amountVnd } }
+    val metaMap = remember(metaVersion, transactions) { TransactionLocationStore.getAllMeta(context) }
+
+    var pendingPinTxId by remember { mutableStateOf<String?>(null) }
+    val locPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        val txId = pendingPinTxId
+        pendingPinTxId = null
+        if (granted && txId != null) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    TransactionLocationStore.captureAndSaveForTransaction(context, txId)
+                }
+                onMetaUpdated()
+            }
+        }
+    }
+
+    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
+            .padding(top = 6.dp, bottom = 116.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Category Filter Pill + Filtered Monthly Total
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .border(1.dp, cardBorder, CircleShape)
+                        .clickable { showCategoryMenu = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = selectedCategory?.labelVi ?: "Tất cả danh mục",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                }
+                DropdownMenu(
+                    expanded = showCategoryMenu,
+                    onDismissRequest = { showCategoryMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Tất cả danh mục", fontWeight = FontWeight.SemiBold) },
+                        onClick = {
+                            onSelectCategory(null)
+                            showCategoryMenu = false
+                        }
+                    )
+                    listOf(
+                        TransactionCategory.FOOD,
+                        TransactionCategory.DRINK,
+                        TransactionCategory.TRANSPORT,
+                        TransactionCategory.SHOPPING,
+                        TransactionCategory.HOUSING,
+                        TransactionCategory.ENTERTAINMENT,
+                        TransactionCategory.HEALTH,
+                        TransactionCategory.OTHER
+                    ).forEach { cat ->
+                        DropdownMenuItem(
+                            text = { Text(cat.labelVi) },
+                            onClick = {
+                                onSelectCategory(cat)
+                                showCategoryMenu = false
+                            }
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = formatVnd(filteredTotal),
+                fontSize = 16.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        // Intensity Heatmap Calendar Grid
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(22.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN").forEach { d ->
+                        Text(
+                            text = d,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                val firstDayOffset = (currentMonth.atDay(1).dayOfWeek.value - 1) // Mon=0..Sun=6
+                val daysInMonth = currentMonth.lengthOfMonth()
+                val totalCells = firstDayOffset + daysInMonth
+                val weeks = (totalCells + 6) / 7
+
+                for (week in 0 until weeks) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        for (dow in 0 until 7) {
+                            val cellIdx = week * 7 + dow
+                            val dayNum = cellIdx - firstDayOffset + 1
+                            if (dayNum in 1..daysInMonth) {
+                                val amount = dayTotals[dayNum] ?: 0L
+                                val isSelected = dayNum == selectedDay
+                                val ratio = if (amount > 0L) (amount.toFloat() / maxDayAmount.toFloat()).coerceIn(0.12f, 1f) else 0f
+                                val bg = heatmapTileColor(ratio, isSelected, isDarkTheme)
+                                val fgPrimary = when {
+                                    isSelected && !isDarkTheme -> Color.White
+                                    isSelected && isDarkTheme -> Color(0xFF132219)
+                                    isDarkTheme -> Color(0xFFE4F0E9)
+                                    else -> Color(0xFF1B2430)
+                                }
+                                val fgSecondary = when {
+                                    isSelected && !isDarkTheme -> Color.White.copy(alpha = 0.8f)
+                                    isSelected && isDarkTheme -> Color(0xFF1E3728)
+                                    isDarkTheme -> Color(0xFF9DB5A7)
+                                    else -> Color(0xFF5D6A7B)
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .aspectRatio(0.92f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(bg)
+                                        .clickable { selectedDay = dayNum }
+                                        .padding(vertical = 4.dp, horizontal = 2.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "$dayNum",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = fgSecondary
+                                    )
+                                    if (amount > 0L) {
+                                        Text(
+                                            text = formatHeatmapAmount(amount),
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = fgPrimary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            } else {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Selected Day Timeline Header
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${dayOfWeekVi(selectedDate.dayOfWeek)}, ${selectedDate.dayOfMonth}/${selectedDate.monthValue}",
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = formatVnd(selectedDayTotal),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        // Selected Day Transaction List
+        if (selectedDayTxs.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(18.dp))
+            ) {
+                Text(
+                    text = "Không có khoản chi nào trong ngày này.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(20.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
+            ) {
+                Column {
+                    selectedDayTxs.forEachIndexed { idx, tx ->
+                        val meta = metaMap[tx.id]
+                        val hasGps = meta?.latitude != null && meta.longitude != null
+                        val subtitleParts = buildList {
+                            meta?.timeText?.takeIf { it.isNotBlank() }?.let { add(it) }
+                            val placeOrNote = meta?.placeName?.takeIf { it.isNotBlank() }
+                                ?: tx.note?.takeIf { it.isNotBlank() }
+                                ?: tx.category.labelVi
+                            add(placeOrNote)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(categorySoftBg(tx.category.name)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = categoryVectorIcon(tx.category),
+                                    contentDescription = null,
+                                    tint = if (isDarkTheme) Color(0xFF1D2823) else Color(0xFF1E2924),
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = tx.title,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = subtitleParts.joinToString(" · "),
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            // One-tap GPS pin icon if not mapped yet
+                            IconButton(
+                                onClick = {
+                                    if (!TransactionLocationStore.hasLocationPermission(context)) {
+                                        pendingPinTxId = tx.id
+                                        locPermLauncher.launch(
+                                            arrayOf(
+                                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                                Manifest.permission.ACCESS_COARSE_LOCATION
+                                            )
+                                        )
+                                    } else {
+                                        scope.launch {
+                                            withContext(Dispatchers.IO) {
+                                                TransactionLocationStore.captureAndSaveForTransaction(context, tx.id)
+                                            }
+                                            onMetaUpdated()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (hasGps) Icons.Rounded.LocationOn else Icons.Rounded.AddLocationAlt,
+                                    contentDescription = "Gắn vị trí GPS",
+                                    tint = if (hasGps) Color(0xFF5B6AE6) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+
+                            Text(
+                                text = formatVnd(tx.amountVnd),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (idx < selectedDayTxs.lastIndex) {
+                            HorizontalDivider(
+                                color = cardBorder,
+                                modifier = Modifier.padding(start = 70.dp, end = 14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun heatmapTileColor(ratio: Float, isSelected: Boolean, isDark: Boolean): Color {
+    if (isSelected) return if (isDark) Color(0xFF9EE0AC) else Color(0xFF1D2430)
+    if (ratio <= 0f) return if (isDark) Color(0xFF1B2521) else Color(0xFFF4F6F9)
+    return if (isDark) {
+        when {
+            ratio < 0.25f -> Color(0xFF23322D)
+            ratio < 0.5f -> Color(0xFF2D463D)
+            ratio < 0.75f -> Color(0xFF395D4F)
+            else -> Color(0xFF477863)
+        }
+    } else {
+        when {
+            ratio < 0.22f -> Color(0xFFF0F2FA)
+            ratio < 0.45f -> Color(0xFFDFE3FA)
+            ratio < 0.72f -> Color(0xFFC5CCF6)
+            else -> Color(0xFFACB5F2)
+        }
+    }
+}
+
+private fun formatHeatmapAmount(amount: Long): String {
+    return when {
+        amount >= 1_000_000L -> String.format("%.2ftr", amount / 1_000_000.0).replace('.', ',').replace(",00", "")
+        amount >= 1_000L -> {
+            val k = amount / 1_000.0
+            if (k >= 100 || k % 1.0 < 0.05) "${k.toInt()}k"
+            else String.format("%.1fk", k).replace('.', ',')
+        }
+        else -> "$amount"
+    }
+}
+
+private fun dayOfWeekVi(day: DayOfWeek): String = when (day) {
+    DayOfWeek.MONDAY -> "Thứ Hai"
+    DayOfWeek.TUESDAY -> "Thứ Ba"
+    DayOfWeek.WEDNESDAY -> "Thứ Tư"
+    DayOfWeek.THURSDAY -> "Thứ Năm"
+    DayOfWeek.FRIDAY -> "Thứ Sáu"
+    DayOfWeek.SATURDAY -> "Thứ Bảy"
+    DayOfWeek.SUNDAY -> "Chủ Nhật"
+}
+
+private fun categoryVectorIcon(category: TransactionCategory): ImageVector = when (category) {
+    TransactionCategory.FOOD -> Icons.Rounded.Restaurant
+    TransactionCategory.DRINK -> Icons.Rounded.LocalCafe
+    TransactionCategory.TRANSPORT -> Icons.Rounded.LocalGasStation
+    TransactionCategory.SHOPPING -> Icons.Rounded.ShoppingBag
+    TransactionCategory.HOUSING -> Icons.Rounded.Home
+    TransactionCategory.ENTERTAINMENT -> Icons.Rounded.TheaterComedy
+    TransactionCategory.HEALTH -> Icons.Rounded.Favorite
+    TransactionCategory.SALARY -> Icons.Rounded.AccountBalanceWallet
+    TransactionCategory.BONUS -> Icons.Rounded.CardGiftcard
+    TransactionCategory.OTHER -> Icons.Rounded.ReceiptLong
 }

@@ -4,7 +4,9 @@
 # App domain models, Room entities, DAOs, database implementation, and Retrofit DTOs
 -keep class com.monii.moneycalendar.data.local.** { *; }
 -keep class com.monii.moneycalendar.data.remote.** { *; }
+-keep class com.monii.moneycalendar.data.service.** { *; }
 -keep class com.monii.moneycalendar.domain.model.** { *; }
+-keep class com.monii.moneycalendar.util.** { *; }
 
 # Hilt & Dagger generated classes
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
@@ -43,3 +45,16 @@
 -dontwarn com.google.android.gms.**
 -dontwarn io.grpc.**
 -dontwarn javax.naming.**
+
+# CameraX
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
+
+# osmdroid OpenStreetMap
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
+-keep public class org.osmdroid.views.MapView {
+    public <init>(android.content.Context);
+    public <init>(android.content.Context, android.util.AttributeSet);
+    public <init>(android.content.Context, android.util.AttributeSet, int);
+}

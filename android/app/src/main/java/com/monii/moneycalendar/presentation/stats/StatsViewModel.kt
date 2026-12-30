@@ -2,6 +2,7 @@ package com.monii.moneycalendar.presentation.stats
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.domain.repository.TransactionRepository
@@ -35,7 +36,8 @@ data class StatsUiState(
     val savingPercent: Int = 0,
     val categories: List<CategoryBreakdown> = emptyList(),
     val topDays: List<DayExpenseStat> = emptyList(),
-    val maxDayVnd: Long = 1L
+    val maxDayVnd: Long = 1L,
+    val transactions: List<Transaction> = emptyList()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -80,7 +82,8 @@ class StatsViewModel @Inject constructor(
                 savingPercent = savingPct,
                 categories = categories,
                 topDays = topDays,
-                maxDayVnd = topDays.firstOrNull()?.amountVnd?.coerceAtLeast(1L) ?: 1L
+                maxDayVnd = topDays.firstOrNull()?.amountVnd?.coerceAtLeast(1L) ?: 1L,
+                transactions = txs
             )
         }
         .stateIn(

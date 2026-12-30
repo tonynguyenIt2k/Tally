@@ -38,6 +38,8 @@ android {
         buildConfigField("String", "FIREBASE_SENDER_ID", "\"919947213366\"")
         buildConfigField("String", "FIREBASE_DATABASE_ID", "\"ai-studio-moniimoneycalend-298d69e6-aa81-48b4-a8fe-72d671a95737\"")
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"919947213366-tff9ahr5n7jksbaioggku3qbnfp0p8ob.apps.googleusercontent.com\"")
+        val githubRepo = (System.getenv("GITHUB_REPO") ?: "").trim().replace("\"", "")
+        buildConfigField("String", "GITHUB_REPO", "\"$githubRepo\"")
     }
 
     signingConfigs {
@@ -124,6 +126,15 @@ dependencies {
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
+
+    // In-app Locket-style Square Camera — CameraX
+    implementation(libs.camera.core)
+    implementation(libs.camera.camera2)
+    implementation(libs.camera.lifecycle)
+    implementation(libs.camera.view)
+
+    // Interactive Spending Bubble Map (OpenStreetMap — no API key required)
+    implementation(libs.osmdroid.android)
 
     // Unit Testing — JUnit4 + MockK + Coroutines Test + Turbine
     testImplementation(libs.junit)
