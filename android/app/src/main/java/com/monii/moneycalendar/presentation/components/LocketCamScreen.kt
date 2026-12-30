@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -51,7 +52,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionType
@@ -261,17 +264,36 @@ fun LocketCamScreen(
             decorFitsSystemWindows = false
         )
     ) {
+        val dialogView = LocalView.current
+        SideEffect {
+            runCatching {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    WindowCompat.setDecorFitsSystemWindows(window, false)
+                    val insetsCtrl = WindowCompat.getInsetsController(window, dialogView)
+                    insetsCtrl.isAppearanceLightStatusBars = false
+                    insetsCtrl.isAppearanceLightNavigationBars = false
+                }
+            }
+        }
+
+        // Guard against Dialog windows on HyperOS/Xiaomi reporting 0dp systemBar insets
+        val statusTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val safeTopPadding = maxOf(statusTopInset, 12.dp) + 8.dp
+        val safeBottomPadding = maxOf(navBottomInset, 28.dp) + 12.dp
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0xFF0A100D))
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .imePadding()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp)
+                    .padding(top = safeTopPadding, bottom = safeBottomPadding),
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -350,11 +372,17 @@ fun LocketCamScreen(
                 }
 
                 // Center iconic Locket 1:1 rounded square frame
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
                 ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -499,7 +527,7 @@ fun LocketCamScreen(
                                         textAlign = TextAlign.Center
                                     )
                                     Text(
-                                        text = "Chụp nhanh bữa ăn & hóa đơn kiểu Locket để gắn thẳng vào lịch chi tiêu.",
+                                        text = "Chụp nhanh bữa ăn & hóa đơn để gắn thẳng vào lịch chi tiêu.",
                                         fontSize = 12.5.sp,
                                         color = Color(0xFFB5C7BC),
                                         textAlign = TextAlign.Center
@@ -575,10 +603,11 @@ fun LocketCamScreen(
                     } else {
                         Text(
                             text = if (capturedBitmap != null) "Ảnh đã sẵn sàng để lưu lên lịch"
-                            else "Chụp vuông như Locket · Lưu thẳng vào ô ngày",
+                            else "Chụp nhanh · Lưu thẳng vào ô ngày",
                             fontSize = 12.sp,
                             color = Color(0xFF9CB2A5)
                         )
+                    }
                     }
                 }
 
@@ -587,7 +616,7 @@ fun LocketCamScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 18.dp, top = 8.dp),
+                            .padding(bottom = 8.dp, top = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -611,7 +640,7 @@ fun LocketCamScreen(
                         // Iconic Locket Shutter Button (amber-gold ring + crisp white inner circle)
                         Box(
                             modifier = Modifier
-                                .size(84.dp)
+                                .size(80.dp)
                                 .graphicsLayer {
                                     scaleX = shutterScale
                                     scaleY = shutterScale
@@ -657,7 +686,7 @@ fun LocketCamScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 18.dp, top = 8.dp),
+                            .padding(bottom = 8.dp, top = 8.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
