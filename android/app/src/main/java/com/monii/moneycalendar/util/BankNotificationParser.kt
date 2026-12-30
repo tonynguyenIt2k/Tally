@@ -54,6 +54,7 @@ object BankNotificationParser {
     )
 
     private val IGNORED_PACKAGES = setOf(
+        "com.tally.moneycalendar",
         "com.monii.moneycalendar",
         "com.facebook.orca",
         "com.zing.zalo",

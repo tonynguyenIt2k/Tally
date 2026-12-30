@@ -67,5 +67,5 @@ fi
 echo ""
 echo "Next: Add SHA-1 above in Firebase Console:"
 echo "  Project: ai-studio-applet-webapp-4d6fa"
-echo "  Package: com.monii.moneycalendar"
+echo "  Package: com.tally.moneycalendar"
 echo "===================================================="

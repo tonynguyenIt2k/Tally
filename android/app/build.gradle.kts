@@ -23,7 +23,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.monii.moneycalendar"
+        applicationId = "com.tally.moneycalendar"
         minSdk = 26
         targetSdk = 35
         versionCode = computedVersionCode
@@ -32,7 +32,7 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://api.monii.app/v1/\"")
         buildConfigField("String", "FIREBASE_PROJECT_ID", "\"ai-studio-applet-webapp-4d6fa\"")
-        buildConfigField("String", "FIREBASE_APP_ID", "\"1:919947213366:web:badbd69918b0a42b317697\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"1:919947213366:android:0b895928712cbc9f317697\"")
         buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDj8IVAi9YSGIRrOlqqzu96VHjhK1Sz9hQ\"")
         buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"ai-studio-applet-webapp-4d6fa.firebasestorage.app\"")
         buildConfigField("String", "FIREBASE_SENDER_ID", "\"919947213366\"")

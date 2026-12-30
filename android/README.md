@@ -23,7 +23,7 @@ bash scripts/setup-signing.sh
 
 Script này sẽ:
 1. Tạo file `tally-release.jks` cố định (đã được `.gitignore` chặn, tuyệt đối không commit lên Git).
-2. In mã **SHA-1** & **SHA-256** để bạn thêm vào **Firebase Console** (project `ai-studio-applet-webapp-4d6fa`, package `com.monii.moneycalendar`).
+2. In mã **SHA-1** & **SHA-256** để bạn thêm vào **Firebase Console** (project `ai-studio-applet-webapp-4d6fa`, package `com.tally.moneycalendar`).
 3. Tự động đẩy 4 GitHub Secrets nếu máy có `gh` CLI (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`).
 
 Nếu chưa cài 4 secret trên, GitHub Actions vẫn build được file Release thật (`Tally-vX.Y.Z.apk`) ký bằng khóa tạm thời, nhưng mỗi bản sẽ có SHA-1 khác nhau.
