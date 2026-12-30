@@ -132,6 +132,8 @@ dependencies {
     implementation(libs.camera.camera2)
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
+    // Expose ListenableFuture directly on compile classpath (CameraX + Firebase Firestore share Guava)
+    implementation(libs.guava.android)
 
     // Interactive Spending Bubble Map (OpenStreetMap — no API key required)
     implementation(libs.osmdroid.android)
