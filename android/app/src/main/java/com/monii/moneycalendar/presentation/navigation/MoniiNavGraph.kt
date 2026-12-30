@@ -1,6 +1,8 @@
 package com.monii.moneycalendar.presentation.navigation
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,15 +47,22 @@ import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.formatMonthLabel
 import java.time.LocalDate
 
-sealed class MoniiRoute(val route: String, val label: String, val icon: ImageVector) {
-    data object Calendar : MoniiRoute("calendar", "Lịch", Icons.Rounded.DateRange)
-    data object Bills : MoniiRoute("bills", "Hóa đơn", Icons.Rounded.Description)
-    data object Stats : MoniiRoute("stats", "Thống kê", Icons.Rounded.PieChart)
-    data object Profile : MoniiRoute("profile", "Cá nhân", Icons.Rounded.Person)
+enum class MoniiRoute(val route: String, val label: String, val icon: ImageVector) {
+    Calendar("calendar", "Lịch", Icons.Rounded.DateRange),
+    Bills("bills", "Hóa đơn", Icons.Rounded.Description),
+    Stats("stats", "Thống kê", Icons.Rounded.PieChart),
+    Profile("profile", "Cá nhân", Icons.Rounded.Person);
 
     companion object {
-        val bottomTabs = listOf(Calendar, Bills, Stats, Profile)
+        val bottomTabs: List<MoniiRoute>
+            get() = entries
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -81,9 +90,11 @@ fun MoniiNavGraph(
             onBackToIntro = { sessionViewModel.backToIntro() },
             onClearMessages = { sessionViewModel.clearAuthMessages() },
             onGoogleSignIn = {
-                val activity = context as? Activity
+                val activity = context.findActivity()
                 if (activity != null) {
                     sessionViewModel.signInWithGoogle(activity)
+                } else {
+                    sessionViewModel.reportAuthError("Không tìm thấy cửa sổ Activity để mở đăng nhập Google.")
                 }
             },
             onEmailSignIn = { email, password ->

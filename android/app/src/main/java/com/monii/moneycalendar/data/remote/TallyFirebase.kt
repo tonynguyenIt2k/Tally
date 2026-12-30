@@ -11,6 +11,7 @@ import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -119,20 +120,33 @@ object TallyFirebase {
             ?: throw IllegalStateException("Firebase chưa sẵn sàng trên thiết bị này.")
 
         val credentialManager = CredentialManager.create(activity)
-        val googleIdOption = GetGoogleIdOption.Builder()
-            .setFilterByAuthorizedAccounts(false)
-            .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
-            .setAutoSelectEnabled(false)
+
+        // Primary flow: explicit "Sign in with Google" sheet (recommended for button taps,
+        // avoids many NoCredentialException cases seen with GetGoogleIdOption on Android 14+/HyperOS).
+        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(
+            serverClientId = BuildConfig.GOOGLE_WEB_CLIENT_ID
+        ).build()
+        val primaryRequest = GetCredentialRequest.Builder()
+            .addCredentialOption(signInWithGoogleOption)
             .build()
 
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(googleIdOption)
-            .build()
+        val result = try {
+            credentialManager.getCredential(request = primaryRequest, context = activity)
+        } catch (cancel: GetCredentialCancellationException) {
+            throw cancel
+        } catch (primaryErr: Exception) {
+            Log.w(TAG, "GetSignInWithGoogleOption failed, trying GetGoogleIdOption fallback: ${primaryErr.message}")
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(BuildConfig.GOOGLE_WEB_CLIENT_ID)
+                .setAutoSelectEnabled(false)
+                .build()
+            val fallbackRequest = GetCredentialRequest.Builder()
+                .addCredentialOption(googleIdOption)
+                .build()
+            credentialManager.getCredential(request = fallbackRequest, context = activity)
+        }
 
-        val result = credentialManager.getCredential(
-            request = request,
-            context = activity
-        )
         val credential = result.credential
         if (credential is CustomCredential &&
             credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL

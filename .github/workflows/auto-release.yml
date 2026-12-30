@@ -222,6 +222,7 @@ jobs:
           echo "apk_file=${DEST}" >> "$GITHUB_OUTPUT"
           echo "apk_path=android/${DEST}" >> "$GITHUB_OUTPUT"
           echo "sha1=${SHA1:-unavailable}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256:-unavailable}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -247,7 +248,12 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: "Tally ${{ steps.version.outputs.tag }}"
-          body: ${{ steps.version.outputs.notes }}
+          body: |
+            ${{ steps.version.outputs.notes }}
+
+            ---
+            **Firebase Google Sign-In SHA-1:** `${{ steps.build_apk.outputs.sha1 }}`
+            **SHA-256:** `${{ steps.build_apk.outputs.sha256 }}`
           files: ${{ steps.build_apk.outputs.apk_path }}
           draft: false
           prerelease: false

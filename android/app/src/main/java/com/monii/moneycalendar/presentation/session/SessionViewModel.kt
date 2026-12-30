@@ -170,6 +170,10 @@ class SessionViewModel @Inject constructor(
         authTransientFlow.value = authTransientFlow.value.copy(error = null, notice = null)
     }
 
+    fun reportAuthError(message: String) {
+        authTransientFlow.value = AuthTransientState(error = message)
+    }
+
     fun signInWithGoogle(activity: Activity) {
         viewModelScope.launch {
             authTransientFlow.value = AuthTransientState(busyAction = "GOOGLE")
