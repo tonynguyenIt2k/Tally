@@ -179,7 +179,7 @@ jobs:
           SECRET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_KEYSTORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "$KEYSTORE_BASE64" | base64 --decode > app/release.jks
+            printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > app/release.jks
             echo "signing_mode=permanent" >> "$GITHUB_OUTPUT"
             echo "store_pass=${SECRET_KEYSTORE_PASSWORD}" >> "$GITHUB_OUTPUT"
             echo "key_alias=${SECRET_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
@@ -229,8 +229,16 @@ jobs:
             exit 1
           fi
           cp "$OUT" "$DEST"
-          SHA1="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' ' || true)"
-          SHA256="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' ' || true)"
+          CERT_INFO="$(keytool -list -v -keystore "app/${KEYSTORE_PATH}" -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null || true)"
+          SHA1="$(echo "$CERT_INFO" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' \r\n' || true)"
+          SHA256="$(echo "$CERT_INFO" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' \r\n' || true)"
+          if [ -z "$SHA1" ]; then
+            SHA1="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' \r\n' || true)"
+          fi
+          if [ -z "$SHA256" ]; then
+            SHA256="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' \r\n' || true)"
+          fi
+          rm -f "app/${KEYSTORE_PATH}"
           if [ "${{ steps.keystore.outputs.signing_mode }}" = "temporary" ]; then
             SIGNING_NOTE="Signed with temporary release key (configure ANDROID_KEYSTORE_BASE64 secrets for permanent SHA-1 & in-place updates)"
           else

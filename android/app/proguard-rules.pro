@@ -64,5 +64,6 @@
 -dontwarn com.google.j2objc.annotations.**
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn org.checkerframework.**
 -dontwarn javax.annotation.**
-
+-dontwarn org.slf4j.**
