@@ -417,8 +417,8 @@ fun UpdateAvailableDialog(
                 }
             }
         } else if (!isDirectApk) {
-            if (onDownload != null) onDownload()
-            else AppUpdateChecker.openDownload(context, info.releasePageUrl)
+            statusMessage = "Bản cập nhật đang được chuẩn bị tệp APK, vui lòng thử lại sau."
+            isWarning = true
         } else if (!isDownloading) {
             isDownloading = true
             progressPct = 0
@@ -616,18 +616,6 @@ fun UpdateAvailableDialog(
                             fontWeight = FontWeight.Bold
                         )
                     }
-                }
-
-                if (isWarning && !isDownloading) {
-                    Text(
-                        text = "Hoặc tải thủ công qua GitHub",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.primary,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
-                            .clickable { AppUpdateChecker.openDownload(context, info.releasePageUrl) }
-                    )
                 }
             }
         }

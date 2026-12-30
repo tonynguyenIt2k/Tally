@@ -1,142 +1,128 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { TallyIcon } from './components/monii/MoniiArtwork';
 import { MoniiApp } from './components/monii/MoniiApp';
 import { ErrorBoundary } from './components/monii/ErrorBoundary';
-import {
-  AndroidStudioPanel,
-  downloadAndroidZip,
-  type StudioSection,
-} from './components/studio/AndroidStudioPanel';
+import { TallyLandingPage } from './components/landing/TallyLandingPage';
+
+type RootView = 'LANDING' | 'WEB_APP';
+
+function getInitialView(): RootView {
+  if (typeof window === 'undefined') return 'LANDING';
+  return window.location.hash.toLowerCase() === '#app' ? 'WEB_APP' : 'LANDING';
+}
 
 export default function App() {
-  const [studioSection, setStudioSection] = useState<StudioSection>('FILES');
-  const [mobileMode, setMobileMode] = useState<'PREVIEW' | 'ANDROID'>('PREVIEW');
+  const [view, setView] = useState<RootView>(getInitialView);
 
-  const jumpTo = (section: StudioSection) => {
-    setStudioSection(section);
-    setMobileMode('ANDROID');
+  useEffect(() => {
+    const onHashChange = () => {
+      const hash = window.location.hash.toLowerCase();
+      if (hash === '#app') {
+        setView('WEB_APP');
+      } else if (
+        hash === '' ||
+        hash === '#dau-trang' ||
+        hash === '#anh-man-hinh' ||
+        hash === '#tinh-nang' ||
+        hash === '#xem-thu' ||
+        hash === '#bao-mat' ||
+        hash === '#tai-apk' ||
+        hash === '#cai-dat' ||
+        hash === '#hoi-dap'
+      ) {
+        setView('LANDING');
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const openLandingSection = (sectionHash = '#dau-trang') => {
+    setView('LANDING');
+    window.history.replaceState(null, '', sectionHash);
+    if (sectionHash === '#dau-trang') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      requestAnimationFrame(() => {
+        document.querySelector(sectionHash)?.scrollIntoView({ behavior: 'smooth' });
+      });
+    }
   };
 
+  const openWebApp = () => {
+    setView('WEB_APP');
+    window.history.replaceState(null, '', '#app');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (view === 'LANDING') {
+    return <TallyLandingPage onOpenWebApp={openWebApp} />;
+  }
+
   return (
-    <div className="min-h-screen bg-[#EEF3EE] text-[#1D2F26] flex flex-col">
+    <div className="min-h-screen bg-[#F5F8F5] text-[#172A21] flex flex-col">
       {/* Clean 3-Zone Top Bar */}
-      <header className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8 border-b border-[#DCE5DC]">
-        {/* Zone 1: Brand Icon + Wordmark */}
-        <a
-          href="#top"
-          className="inline-flex items-center gap-2 text-[19px] font-extrabold tracking-[-0.03em] text-[#213A2D] whitespace-nowrap shrink-0"
-        >
-          <TallyIcon className="w-7.5 h-7.5 shrink-0" />
-          <span>Tally</span>
-        </a>
+      <header className="w-full border-b border-[#DDE6DD] bg-[#F5F8F5]">
+        <div className="w-full max-w-[1200px] mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => openLandingSection('#dau-trang')}
+            className="inline-flex items-center gap-2 text-[19px] font-bold tracking-[-0.025em] text-[#172A21] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <TallyIcon className="w-7 h-7 shrink-0" />
+            <span>Tally</span>
+          </button>
 
-        {/* Zone 2: Clean Single-Line Nav Links */}
-        <nav className="hidden md:flex items-center gap-6 text-[13.5px] font-semibold text-[#556A5F]">
-          <button
-            type="button"
-            onClick={() => setMobileMode('PREVIEW')}
-            className="hover:text-[#1D3528] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Interactive App
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpTo('FILES')}
-            className="hover:text-[#1D3528] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Kotlin Source
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpTo('ARCHITECTURE')}
-            className="hover:text-[#1D3528] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Architecture
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpTo('TESTS')}
-            className="hover:text-[#1D3528] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            MockK Tests
-          </button>
-          <button
-            type="button"
-            onClick={() => jumpTo('CICD')}
-            className="hover:text-[#1D3528] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Auto Release
-          </button>
-        </nav>
+          <nav className="hidden md:flex items-center gap-7 text-[14px] font-medium text-[#52665B]">
+            <button
+              type="button"
+              onClick={() => openLandingSection('#dau-trang')}
+              className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Trang chủ
+            </button>
+            <button
+              type="button"
+              onClick={() => openLandingSection('#anh-man-hinh')}
+              className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Ảnh màn hình
+            </button>
+            <button
+              type="button"
+              onClick={() => openLandingSection('#tinh-nang')}
+              className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Tính năng
+            </button>
+            <button
+              type="button"
+              onClick={() => openLandingSection('#cai-dat')}
+              className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Cài đặt
+            </button>
+          </nav>
 
-        {/* Zone 3: Primary Action */}
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={() => void downloadAndroidZip()}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[12.5px] font-bold transition whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download .zip</span>
-          </button>
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={() => openLandingSection('#tai-apk')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#234031] hover:bg-[#193024] text-white text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Tải APK</span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Mobile View Switcher (below header) */}
-      <div className="lg:hidden px-4 pt-3">
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#DFE9DF] max-w-md mx-auto">
-          <button
-            type="button"
-            onClick={() => setMobileMode('PREVIEW')}
-            className={`flex-1 py-2 rounded-lg text-[12.5px] font-bold transition whitespace-nowrap cursor-pointer ${
-              mobileMode === 'PREVIEW'
-                ? 'bg-white text-[#1E382A] shadow-xs'
-                : 'text-[#5A6E63]'
-            }`}
-          >
-            Tally App
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileMode('ANDROID')}
-            className={`flex-1 py-2 rounded-lg text-[12.5px] font-bold transition whitespace-nowrap cursor-pointer ${
-              mobileMode === 'ANDROID'
-                ? 'bg-white text-[#1E382A] shadow-xs'
-                : 'text-[#5A6E63]'
-            }`}
-          >
-            Kotlin & MockK
-          </button>
-        </div>
-      </div>
-
-      {/* Main Responsive Split Workspace */}
-      <main
-        id="top"
-        className="flex-1 w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 lg:py-7 grid grid-cols-1 lg:grid-cols-[412px_1fr] gap-6 lg:gap-8 items-start"
-      >
-        {/* Left: Live Interactive MONii Money Calendar */}
-        <div
-          className={`w-full max-w-[412px] mx-auto lg:mx-0 ${
-            mobileMode === 'PREVIEW' ? 'block' : 'hidden lg:block'
-          }`}
-        >
+      <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-8 py-8 flex flex-col items-center">
+        <div className="w-full max-w-[420px]">
           <ErrorBoundary>
             <MoniiApp />
           </ErrorBoundary>
-        </div>
-
-        {/* Right: Native Android Kotlin Source Explorer & ZIP Export */}
-        <div
-          className={`min-w-0 ${
-            mobileMode === 'ANDROID' ? 'block' : 'hidden lg:block'
-          }`}
-        >
-          <AndroidStudioPanel
-            activeSection={studioSection}
-            onChangeSection={setStudioSection}
-          />
         </div>
       </main>
     </div>
