@@ -44,10 +44,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK licenses
+      - name: Setup Android SDK licenses & API 35
         run: |
           if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$ANDROID_HOME/platforms/android-35" ]; then
+              "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null 2>&1 || true
+            fi
           fi
 
       - name: Setup Gradle 8.9
@@ -60,16 +63,26 @@ jobs:
         run: |
           set -o pipefail
           if ! gradle compileDebugKotlin processDebugResources --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-compile.log; then
-            {
-              echo "### Android Compile Error"
-              echo '```text'
-              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:|Unresolved reference|Type mismatch" /tmp/gradle-compile.log | tail -n 80 || true
-              echo "--- tail ---"
-              tail -n 60 /tmp/gradle-compile.log || true
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
+            echo "### Android Compile Error" >> "$GITHUB_STEP_SUMMARY"
+            echo '```text' >> "$GITHUB_STEP_SUMMARY"
+            ERR_LINES="$(grep -E "^e: |ERROR:|FAILED|FAILURE:|What went wrong|Caused by:|Unresolved reference|Type mismatch|Cannot find|NoSuchMethodError|Unable to" /tmp/gradle-compile.log | tail -n 60 || true)"
+            echo "$ERR_LINES" >> "$GITHUB_STEP_SUMMARY"
+            echo "--- tail ---" >> "$GITHUB_STEP_SUMMARY"
+            tail -n 60 /tmp/gradle-compile.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            echo "$ERR_LINES" | head -n 12 | while IFS= read -r line; do
+              [ -n "$line" ] && echo "::error::$line"
+            done
             exit 1
           fi
+
+      - name: Upload compile error log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-compile-log
+          path: /tmp/gradle-compile.log
+          if-no-files-found: ignore
 
       - name: Run MockK Unit Tests
         id: unit_tests

@@ -920,9 +920,11 @@ class TransactionRepositoryImpl @Inject constructor(
         dao.upsert(transaction.toEntity(synced = false))
     }
 
-    override suspend fun deleteTransaction(id: String) = withContext(ioDispatcher) {
-        dao.deleteById(id)
-        runCatching { api.deleteTransaction(id) }
+    override suspend fun deleteTransaction(id: String) {
+        withContext(ioDispatcher) {
+            dao.deleteById(id)
+            runCatching { api.deleteTransaction(id) }
+        }
     }
 
     override suspend fun syncPendingTransactions(): Result<Int> = withContext(ioDispatcher) {
