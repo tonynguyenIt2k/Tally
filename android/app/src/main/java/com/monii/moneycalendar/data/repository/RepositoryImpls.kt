@@ -1,5 +1,6 @@
 package com.monii.moneycalendar.data.repository
 
+import com.monii.moneycalendar.data.local.AppPreferences
 import com.monii.moneycalendar.data.local.BillDao
 import com.monii.moneycalendar.data.local.TransactionDao
 import com.monii.moneycalendar.data.mapper.toDomain
@@ -15,8 +16,6 @@ import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.domain.repository.TransactionRepository
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
@@ -83,12 +82,12 @@ class BillRepositoryImpl @Inject constructor(
 }
 
 @Singleton
-class SettingsRepositoryImpl @Inject constructor() : SettingsRepository {
-    private val state = MutableStateFlow(BudgetSettings())
-
-    override fun observeSettings(): Flow<BudgetSettings> = state.asStateFlow()
+class SettingsRepositoryImpl @Inject constructor(
+    private val prefs: AppPreferences
+) : SettingsRepository {
+    override fun observeSettings(): Flow<BudgetSettings> = prefs.settings
 
     override suspend fun updateSettings(settings: BudgetSettings) {
-        state.value = settings
+        prefs.updateBudgetSettings(settings)
     }
 }

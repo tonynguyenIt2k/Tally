@@ -8,8 +8,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TransactionDao {
-    @Query("SELECT * FROM transactions WHERE dateIso LIKE :monthPrefix || '%' ORDER BY dateIso DESC")
+    @Query("SELECT * FROM transactions WHERE dateIso LIKE :monthPrefix || '%' ORDER BY dateIso DESC, id DESC")
     fun observeByMonth(monthPrefix: String): Flow<List<TransactionEntity>>
+
+    @Query("SELECT COUNT(*) FROM transactions")
+    suspend fun countAll(): Int
 
     @Query("SELECT * FROM transactions WHERE isSynced = 0")
     suspend fun getPendingSync(): List<TransactionEntity>
@@ -25,6 +28,9 @@ interface TransactionDao {
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM transactions")
+    suspend fun deleteAll()
 }
 
 @Dao
@@ -38,6 +44,12 @@ interface BillDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: BillEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entities: List<BillEntity>)
+
     @Query("DELETE FROM bills WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Query("DELETE FROM bills")
+    suspend fun deleteAll()
 }
