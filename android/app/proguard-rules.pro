@@ -6,6 +6,7 @@
 -keep class com.monii.moneycalendar.data.remote.** { *; }
 -keep class com.monii.moneycalendar.data.service.** { *; }
 -keep class com.monii.moneycalendar.domain.model.** { *; }
+-keep class com.monii.moneycalendar.presentation.navigation.MoniiRoute { *; }
 -keep class com.monii.moneycalendar.util.** { *; }
 
 # Hilt & Dagger generated classes
@@ -58,3 +59,10 @@
     public <init>(android.content.Context, android.util.AttributeSet);
     public <init>(android.content.Context, android.util.AttributeSet, int);
 }
+
+# Guava optional compile-only annotations (prevents R8 missing class errors in release builds)
+-dontwarn com.google.j2objc.annotations.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn org.codehaus.mojo.animal_sniffer.**
+-dontwarn javax.annotation.**
+

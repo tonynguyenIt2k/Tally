@@ -2,35 +2,52 @@ package com.monii.moneycalendar.util
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.NewReleases
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.monii.moneycalendar.BuildConfig
+import com.monii.moneycalendar.presentation.theme.AmberWarning
+import com.monii.moneycalendar.presentation.theme.AmberWarningDark
 import com.monii.moneycalendar.presentation.theme.ForestPrimary
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
+import java.util.Locale
 
 data class AppUpdateInfo(
     val latestTag: String,
@@ -47,6 +64,12 @@ sealed interface UpdateCheckResult {
     data class UpToDate(val currentVersion: String) : UpdateCheckResult
     data object NotConfigured : UpdateCheckResult
     data class Error(val message: String) : UpdateCheckResult
+}
+
+sealed interface ApkInstallResult {
+    data object Launched : ApkInstallResult
+    data object NeedsInstallPermission : ApkInstallResult
+    data class Error(val message: String) : ApkInstallResult
 }
 
 object AppUpdateChecker {
@@ -126,11 +149,150 @@ object AppUpdateChecker {
                     apkSizeBytes = apkSize
                 )
             )
-        } catch (err: Exception) {
+        } catch (_: Exception) {
             UpdateCheckResult.Error("Không kết nối được GitHub để kiểm tra cập nhật.")
         } finally {
             conn?.disconnect()
         }
+    }
+
+    /**
+     * Downloads the APK straight into app cache (following GitHub 302 redirects)
+     * so users never get bounced out to Chrome just to fetch an update.
+     */
+    suspend fun downloadApkInApp(
+        context: Context,
+        apkUrl: String,
+        expectedBytes: Long = 0L,
+        onProgress: (percent: Int) -> Unit
+    ): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
+            updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+            val targetFile = File(updatesDir, "tally_update.apk")
+
+            var currentUrl = apkUrl
+            var conn: HttpURLConnection? = null
+            var redirectCount = 0
+            try {
+                while (redirectCount < 5) {
+                    conn?.disconnect()
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        connectTimeout = 15_000
+                        readTimeout = 30_000
+                        instanceFollowRedirects = true
+                        setRequestProperty("User-Agent", "Tally-MoneyCalendar-Android/${BuildConfig.VERSION_NAME}")
+                    }
+                    val code = conn.responseCode
+                    if (code in 301..303 || code == 307 || code == 308) {
+                        val location = conn.getHeaderField("Location")
+                            ?: throw IllegalStateException("Không tìm thấy đường dẫn tải APK.")
+                        currentUrl = location
+                        redirectCount++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw IllegalStateException("Tải bản cập nhật thất bại (HTTP $code).")
+                    }
+                    break
+                }
+
+                val activeConn = conn ?: throw IllegalStateException("Không kết nối được máy chủ tải APK.")
+                val totalSize = activeConn.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(targetFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastReported = -1
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (totalSize > 0L) {
+                                val pct = ((downloaded * 100L) / totalSize).toInt().coerceIn(0, 100)
+                                if (pct != lastReported) {
+                                    lastReported = pct
+                                    withContext(Dispatchers.Main) { onProgress(pct) }
+                                }
+                            } else if (lastReported != -1) {
+                                lastReported = -1
+                                withContext(Dispatchers.Main) { onProgress(-1) }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                if (targetFile.length() < 100_000L) {
+                    throw IllegalStateException("Tệp tải về không phải APK hợp lệ.")
+                }
+                targetFile
+            } finally {
+                conn?.disconnect()
+            }
+        }
+    }
+
+    fun canRequestPackageInstalls(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
+        } else {
+            true
+        }
+    }
+
+    fun openInstallPermissionSettings(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                context.startActivity(intent)
+            }
+        }
+    }
+
+    fun installDownloadedApk(context: Context, apkFile: File): ApkInstallResult {
+        if (!canRequestPackageInstalls(context)) {
+            openInstallPermissionSettings(context)
+            return ApkInstallResult.NeedsInstallPermission
+        }
+        return runCatching {
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            ApkInstallResult.Launched
+        }.getOrElse { err ->
+            ApkInstallResult.Error(err.localizedMessage ?: "Không mở được trình cài đặt APK.")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun getAppSigningSha1(context: Context): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+                val info = pkgInfo.signingInfo ?: return@runCatching null
+                val sigs = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
+                val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                pkgInfo.signatures?.firstOrNull()?.toByteArray()
+            } ?: return@runCatching null
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
+        }.getOrNull()
     }
 
     fun isDismissed(context: Context, tag: String): Boolean {
@@ -188,17 +350,114 @@ fun UpdateAvailableDialog(
     info: AppUpdateInfo,
     isDarkTheme: Boolean,
     onDismissLater: () -> Unit,
-    onDownload: () -> Unit
+    onDownload: (() -> Unit)? = null
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
+
+    var isDownloading by remember { mutableStateOf(false) }
+    var progressPct by remember { mutableIntStateOf(0) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var waitingForInstallPermission by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isWarning by remember { mutableStateOf(false) }
+
+    // Automatically resume installer the moment user returns from Settings after enabling "Allow from this source"
+    DisposableEffect(lifecycleOwner, downloadedApk, waitingForInstallPermission) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && waitingForInstallPermission) {
+                val file = downloadedApk
+                if (file != null && file.exists() && AppUpdateChecker.canRequestPackageInstalls(context)) {
+                    waitingForInstallPermission = false
+                    when (val res = AppUpdateChecker.installDownloadedApk(context, file)) {
+                        ApkInstallResult.Launched -> {
+                            statusMessage = "Đang mở trình cập nhật Android..."
+                            isWarning = false
+                        }
+                        ApkInstallResult.NeedsInstallPermission -> Unit
+                        is ApkInstallResult.Error -> {
+                            statusMessage = res.message
+                            isWarning = true
+                        }
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val bg = if (isDarkTheme) Color(0xFF17221D) else Color.White
     val border = if (isDarkTheme) Color(0xFF2B3D34) else Color(0xFFE0EBE1)
     val noteBg = if (isDarkTheme) Color(0xFF1E2B25) else Color(0xFFF3F8F3)
     val sizeLabel = if (info.apkSizeBytes > 0L) {
         val mb = info.apkSizeBytes.toDouble() / (1024.0 * 1024.0)
-        String.format(" · %.1f MB", mb)
+        String.format(Locale.US, " · %.1f MB", mb)
     } else ""
 
-    Dialog(onDismissRequest = onDismissLater) {
+    val isDirectApk = info.downloadUrl.endsWith(".apk", ignoreCase = true)
+
+    val startInstallOrDownload: () -> Unit = {
+        val existingFile = downloadedApk
+        if (existingFile != null && existingFile.exists()) {
+            when (val res = AppUpdateChecker.installDownloadedApk(context, existingFile)) {
+                ApkInstallResult.Launched -> {
+                    statusMessage = "Đang mở hộp thoại cập nhật Android..."
+                    isWarning = false
+                }
+                ApkInstallResult.NeedsInstallPermission -> {
+                    waitingForInstallPermission = true
+                    statusMessage = "Hãy bật 'Cho phép từ nguồn này' cho Tally rồi quay lại — trình cài đặt sẽ tự mở."
+                    isWarning = true
+                }
+                is ApkInstallResult.Error -> {
+                    statusMessage = res.message
+                    isWarning = true
+                }
+            }
+        } else if (!isDirectApk) {
+            if (onDownload != null) onDownload()
+            else AppUpdateChecker.openDownload(context, info.releasePageUrl)
+        } else if (!isDownloading) {
+            isDownloading = true
+            progressPct = 0
+            statusMessage = null
+            isWarning = false
+            scope.launch {
+                val res = AppUpdateChecker.downloadApkInApp(
+                    context = context,
+                    apkUrl = info.downloadUrl,
+                    expectedBytes = info.apkSizeBytes,
+                    onProgress = { pct -> progressPct = pct }
+                )
+                isDownloading = false
+                res.onSuccess { file ->
+                    downloadedApk = file
+                    when (val installRes = AppUpdateChecker.installDownloadedApk(context, file)) {
+                        ApkInstallResult.Launched -> {
+                            statusMessage = "Tải xong! Đang mở trình cập nhật Android."
+                            isWarning = false
+                        }
+                        ApkInstallResult.NeedsInstallPermission -> {
+                            waitingForInstallPermission = true
+                            statusMessage = "Đã tải xong! Hãy bật quyền 'Cài đặt ứng dụng không rõ nguồn gốc' cho Tally rồi quay lại — app sẽ tự mở cài đặt."
+                            isWarning = true
+                        }
+                        is ApkInstallResult.Error -> {
+                            statusMessage = installRes.message
+                            isWarning = true
+                        }
+                    }
+                }.onFailure { err ->
+                    statusMessage = err.localizedMessage ?: "Tải bản cập nhật thất bại."
+                    isWarning = true
+                }
+            }
+        }
+    }
+
+    Dialog(onDismissRequest = { if (!isDownloading) onDismissLater() }) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = bg,
@@ -263,7 +522,7 @@ fun UpdateAvailableDialog(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 180.dp)
+                        .heightIn(max = 170.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(noteBg)
                         .padding(12.dp)
@@ -277,30 +536,98 @@ fun UpdateAvailableDialog(
                     )
                 }
 
+                if (isDownloading) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (progressPct >= 0) {
+                            LinearProgressIndicator(
+                                progress = { progressPct / 100f },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = ForestPrimary
+                            )
+                            Text(
+                                text = "Đang tải trong ứng dụng... $progressPct%",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
+                                color = ForestPrimary
+                            )
+                            Text(
+                                text = "Đang tải bản cập nhật trong ứng dụng...",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                if (!statusMessage.isNullOrBlank()) {
+                    Text(
+                        text = statusMessage ?: "",
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = if (isWarning) {
+                            if (isDarkTheme) AmberWarningDark else AmberWarning
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
                         onClick = onDismissLater,
+                        enabled = !isDownloading,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.weight(1f).height(46.dp)
                     ) {
                         Text("Để sau", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
-                        onClick = onDownload,
+                        onClick = startInstallOrDownload,
+                        enabled = !isDownloading,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = ForestPrimary,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1.25f).height(46.dp)
+                        modifier = Modifier.weight(1.35f).height(46.dp)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(
+                            if (downloadedApk != null) Icons.Rounded.SystemUpdate else Icons.Rounded.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Tải APK", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = when {
+                                isDownloading -> "Đang tải..."
+                                downloadedApk != null -> "Cài đặt ngay"
+                                else -> "Cập nhật ngay"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                }
+
+                if (isWarning && !isDownloading) {
+                    Text(
+                        text = "Hoặc tải thủ công qua GitHub",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .clickable { AppUpdateChecker.openDownload(context, info.releasePageUrl) }
+                    )
                 }
             }
         }

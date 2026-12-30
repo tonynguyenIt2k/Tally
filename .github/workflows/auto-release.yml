@@ -169,20 +169,40 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Decode Release Keystore (optional)
+      - name: Prepare Release Keystore
         id: keystore
         working-directory: android
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_KEYSTORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > app/release.jks
-            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "signing_mode=permanent" >> "$GITHUB_OUTPUT"
+            echo "store_pass=${SECRET_KEYSTORE_PASSWORD}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=${SECRET_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
+            echo "key_pass=${SECRET_KEY_PASSWORD}" >> "$GITHUB_OUTPUT"
           else
-            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            # Fallback: generate a temporary signing key so GitHub still outputs a real Release APK (never -debug)
+            EPHEMERAL_PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$EPHEMERAL_PASS"
+            rm -f app/release.jks
+            keytool -genkeypair -v \
+              -keystore app/release.jks \
+              -alias tally-release \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$EPHEMERAL_PASS" -keypass "$EPHEMERAL_PASS" \
+              -dname "CN=Tally, O=Tally, C=VN" >/dev/null 2>&1
+            echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
+            echo "store_pass=${EPHEMERAL_PASS}" >> "$GITHUB_OUTPUT"
+            echo "key_alias=tally-release" >> "$GITHUB_OUTPUT"
+            echo "key_pass=${EPHEMERAL_PASS}" >> "$GITHUB_OUTPUT"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secrets not set — signed with a temporary release key. Add the 4 GitHub secrets so future APKs share the exact same SHA-1 and update seamlessly."
           fi
 
-      - name: Build Android APK
+      - name: Build Release APK
         id: build_apk
         working-directory: android
         env:
@@ -190,25 +210,19 @@ jobs:
           APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
           GITHUB_REPO: ${{ github.repository }}
           KEYSTORE_PATH: release.jks
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ steps.keystore.outputs.store_pass }}
+          KEY_ALIAS: ${{ steps.keystore.outputs.key_alias }}
+          KEY_PASSWORD: ${{ steps.keystore.outputs.key_pass }}
         run: |
           set -o pipefail
-          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
-            TASK="assembleRelease"
-            OUT="app/build/outputs/apk/release/app-release.apk"
-            DEST="Tally-${{ steps.version.outputs.tag }}.apk"
-          else
-            TASK="assembleDebug"
-            OUT="app/build/outputs/apk/debug/app-debug.apk"
-            DEST="Tally-${{ steps.version.outputs.tag }}-debug.apk"
-          fi
+          TASK="assembleRelease"
+          OUT="app/build/outputs/apk/release/app-release.apk"
+          DEST="Tally-${{ steps.version.outputs.tag }}.apk"
           if ! gradle "$TASK" --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-apk.log; then
             {
               echo "### APK Build Error ($TASK)"
               echo '```text'
-              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:" /tmp/gradle-apk.log | tail -n 80 || true
+              grep -nE "e: |ERROR:|FAILED|FAILURE:|Caused by:|Missing class" /tmp/gradle-apk.log | tail -n 80 || true
               tail -n 60 /tmp/gradle-apk.log || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
@@ -217,8 +231,14 @@ jobs:
           cp "$OUT" "$DEST"
           SHA1="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' ' || true)"
           SHA256="$(keytool -printcert -jarfile "$DEST" 2>/dev/null | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' ' || true)"
+          if [ "${{ steps.keystore.outputs.signing_mode }}" = "temporary" ]; then
+            SIGNING_NOTE="Signed with temporary release key (configure ANDROID_KEYSTORE_BASE64 secrets for permanent SHA-1 & in-place updates)"
+          else
+            SIGNING_NOTE="Signed with permanent release keystore"
+          fi
           {
-            echo "### APK Signing Fingerprint (for Firebase Console Google Sign-In)"
+            echo "### Release APK Signing Fingerprint"
+            echo "- **Mode**: ${SIGNING_NOTE}"
             echo "- **SHA-1**: \`${SHA1:-unavailable}\`"
             echo "- **SHA-256**: \`${SHA256:-unavailable}\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -226,6 +246,7 @@ jobs:
           echo "apk_path=android/${DEST}" >> "$GITHUB_OUTPUT"
           echo "sha1=${SHA1:-unavailable}" >> "$GITHUB_OUTPUT"
           echo "sha256=${SHA256:-unavailable}" >> "$GITHUB_OUTPUT"
+          echo "signing_note=${SIGNING_NOTE}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -255,6 +276,7 @@ jobs:
             ${{ steps.version.outputs.notes }}
 
             ---
+            **Signing:** ${{ steps.build_apk.outputs.signing_note }}
             **Firebase Google Sign-In SHA-1:** `${{ steps.build_apk.outputs.sha1 }}`
             **SHA-256:** `${{ steps.build_apk.outputs.sha256 }}`
           files: ${{ steps.build_apk.outputs.apk_path }}

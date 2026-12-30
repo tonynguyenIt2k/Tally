@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -36,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.monii.moneycalendar.presentation.components.TallyIcon
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppUpdateChecker
 import kotlinx.coroutines.launch
 
 private data class OnboardingSlide(
@@ -608,6 +612,15 @@ fun LoginScreen(
                 }
 
                 if (!displayedError.isNullOrBlank()) {
+                    val context = LocalContext.current
+                    val clipboardManager = LocalClipboardManager.current
+                    val isSha1Error = displayedError.contains("SHA-1", ignoreCase = true) ||
+                        displayedError.contains("reauth", ignoreCase = true)
+                    val appSha1 = remember(isSha1Error) {
+                        if (isSha1Error) AppUpdateChecker.getAppSigningSha1(context) else null
+                    }
+                    var sha1Copied by remember(appSha1) { mutableStateOf(false) }
+
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isDarkTheme) Color(0xFF341E20) else Color(0xFFFDF2F2),
@@ -615,14 +628,45 @@ fun LoginScreen(
                             .fillMaxWidth()
                             .border(1.dp, if (isDarkTheme) Color(0xFF5D3035) else Color(0xFFF8CFCF), RoundedCornerShape(12.dp))
                     ) {
-                        Text(
-                            text = displayedError,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
-                            modifier = Modifier.padding(10.dp)
-                        )
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = displayedError,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                            )
+                            if (!appSha1.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isDarkTheme) Color(0xFF281719) else Color.White)
+                                        .clickable {
+                                            clipboardManager.setText(AnnotatedString(appSha1))
+                                            sha1Copied = true
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "SHA-1: $appSha1",
+                                        fontSize = 9.5.sp,
+                                        color = if (isDarkTheme) Color(0xFFFED7D7) else Color(0xFF7F1D1D),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp)
+                                    )
+                                    Text(
+                                        text = if (sha1Copied) "Đã chép" else "Chép",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = ForestPrimary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 

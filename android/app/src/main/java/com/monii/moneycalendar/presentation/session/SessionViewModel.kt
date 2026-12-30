@@ -40,8 +40,8 @@ data class SessionUiState(
     val authBusyAction: String? = null, // "GOOGLE" | "EMAIL" | "RESET" | null
     val authError: String? = null,
     val authNotice: String? = null,
-    val currentMonth: YearMonth = YearMonth.of(2026, 12),
-    val selectedDate: LocalDate = LocalDate.of(2026, 12, 29),
+    val currentMonth: YearMonth = YearMonth.now(),
+    val selectedDate: LocalDate = LocalDate.now(),
     val activeTourStep: Int? = null // 0..4 matching GuidedTour.tsx
 )
 
@@ -62,22 +62,23 @@ class SessionViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val tourStepFlow = MutableStateFlow<Int?>(null)
-    private val currentMonthFlow = MutableStateFlow(YearMonth.of(2026, 12))
-    private val selectedDateFlow = MutableStateFlow(LocalDate.of(2026, 12, 29))
+    private val currentMonthFlow = MutableStateFlow(YearMonth.now())
+    private val selectedDateFlow = MutableStateFlow(LocalDate.now())
     private val authTransientFlow = MutableStateFlow(AuthTransientState())
     private val introOverrideFlow = MutableStateFlow(false)
 
     init {
         viewModelScope.launch {
-            runCatching {
-                if (!prefs.userState.value.hasSeededSample) {
-                    seeder.seedIfEmpty()
-                }
-            }
-            // Restore an active FirebaseAuth session if present on device
+            // Only restore an active FirebaseAuth session if present on device.
+            // Never auto-seed sample data on launch so new accounts start completely empty.
             runCatching {
                 val existing = TallyFirebase.currentUser(appContext)
                 if (existing != null) {
+                    val prevUser = prefs.userState.value
+                    val isDifferentUser = prevUser.isGuestMode || (prevUser.firebaseUid.isNotBlank() && prevUser.firebaseUid != existing.uid)
+                    if (isDifferentUser) {
+                        seeder.clearAll()
+                    }
                     prefs.setLoggedIn(
                         name = existing.name,
                         email = existing.email,
@@ -86,7 +87,7 @@ class SessionViewModel @Inject constructor(
                         authProvider = existing.provider,
                         emailVerified = existing.emailVerified
                     )
-                    syncFromCloud(existing)
+                    syncFromCloud(existing, replaceLocalOnEmpty = isDifferentUser)
                 }
             }
         }
@@ -232,6 +233,9 @@ class SessionViewModel @Inject constructor(
     fun signInLocal(name: String, email: String, isGuest: Boolean, monthlyLimit: Long? = null) {
         viewModelScope.launch {
             runCatching { seeder.seedIfEmpty() }
+            if (isGuest) {
+                resetToDecember2026()
+            }
             introOverrideFlow.value = false
             prefs.setLoggedIn(
                 name = name,
@@ -259,12 +263,20 @@ class SessionViewModel @Inject constructor(
     }
 
     private suspend fun completeFirebaseLogin(profile: FirebaseUserProfile, monthlyLimit: Long?) {
-        runCatching { seeder.seedIfEmpty() }
+        val prevUser = prefs.userState.value
+        val switchedAccount = prevUser.isGuestMode || prevUser.firebaseUid != profile.uid || prevUser.hasSeededSample
+        if (switchedAccount) {
+            // Clear any leftover guest/sample or previous user data so a new account starts empty.
+            runCatching { seeder.clearAll() }
+        }
+        val today = LocalDate.now()
+        currentMonthFlow.value = YearMonth.from(today)
+        selectedDateFlow.value = today
         introOverrideFlow.value = false
         val cur = prefs.settings.value
         val desiredSettings = BudgetSettings(
             userName = profile.name,
-            monthlyLimitVnd = monthlyLimit ?: cur.monthlyLimitVnd,
+            monthlyLimitVnd = monthlyLimit ?: if (switchedAccount) 20_000_000L else cur.monthlyLimitVnd,
             lowThresholdVnd = cur.lowThresholdVnd,
             highThresholdVnd = cur.highThresholdVnd
         )
@@ -280,10 +292,13 @@ class SessionViewModel @Inject constructor(
         if (!prefs.userState.value.hasCompletedTour) {
             tourStepFlow.value = 0
         }
-        syncFromCloud(profile)
+        syncFromCloud(profile, replaceLocalOnEmpty = switchedAccount)
     }
 
-    private suspend fun syncFromCloud(profile: FirebaseUserProfile) {
+    private suspend fun syncFromCloud(
+        profile: FirebaseUserProfile,
+        replaceLocalOnEmpty: Boolean = false
+    ) {
         runCatching {
             val remoteSettings = TallyFirebase.ensureRemoteProfile(
                 appContext,
@@ -294,12 +309,20 @@ class SessionViewModel @Inject constructor(
                 settingsRepository.updateSettings(remoteSettings)
             }
             val remoteTxs = TallyFirebase.fetchRemoteTransactions(appContext, profile.uid).getOrNull()
-            if (!remoteTxs.isNullOrEmpty()) {
-                transactionDao.upsertAll(remoteTxs.map { it.toEntity(synced = true) })
+            if (remoteTxs != null) {
+                if (remoteTxs.isNotEmpty()) {
+                    transactionDao.upsertAll(remoteTxs.map { it.toEntity(synced = true) })
+                } else if (replaceLocalOnEmpty) {
+                    transactionDao.deleteAll()
+                }
             }
             val remoteBills = TallyFirebase.fetchRemoteBills(appContext, profile.uid).getOrNull()
-            if (!remoteBills.isNullOrEmpty()) {
-                billDao.upsertAll(remoteBills.map { it.toEntity() })
+            if (remoteBills != null) {
+                if (remoteBills.isNotEmpty()) {
+                    billDao.upsertAll(remoteBills.map { it.toEntity() })
+                } else if (replaceLocalOnEmpty) {
+                    billDao.deleteAll()
+                }
             }
         }
     }
@@ -334,6 +357,7 @@ class SessionViewModel @Inject constructor(
         introOverrideFlow.value = false
         viewModelScope.launch {
             TallyFirebase.signOut(appContext)
+            runCatching { seeder.clearAll() }
             prefs.logout()
         }
     }

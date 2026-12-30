@@ -92,6 +92,9 @@ class AppPreferences @Inject constructor(
             .putString(KEY_FIREBASE_UID, firebaseUid.trim())
             .putString(KEY_AUTH_PROVIDER, authProvider.trim())
             .putBoolean(KEY_EMAIL_VERIFIED, emailVerified)
+            .apply {
+                if (!isGuest) putBoolean(KEY_SEEDED_SAMPLE, false)
+            }
             .apply()
         _userState.value = readUserState()
         _settings.value = readBudgetSettings()
@@ -109,6 +112,7 @@ class AppPreferences @Inject constructor(
             .putString(KEY_FIREBASE_UID, "")
             .putString(KEY_AUTH_PROVIDER, "")
             .putBoolean(KEY_EMAIL_VERIFIED, false)
+            .putBoolean(KEY_SEEDED_SAMPLE, false)
             .apply()
         _userState.value = readUserState()
     }
