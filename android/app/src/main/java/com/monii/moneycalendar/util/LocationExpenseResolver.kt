@@ -24,10 +24,16 @@ data class ResolvedLocationExpense(
     val addressLine: String?,
     val inferredCategory: TransactionCategory?,
     val confidenceDistanceMeters: Int? = null,
-    val source: String = "gps" // "overpass" | "nominatim" | "geocoder" | "cache"
+    val source: String = "gps", // "overpass" | "nominatim" | "geocoder" | "cache"
+    val fullAddress: String? = null
 ) {
     val bestLabel: String?
         get() = placeName?.takeIf { it.isNotBlank() }
+            ?: fullAddress?.takeIf { it.isNotBlank() }
+            ?: addressLine?.takeIf { it.isNotBlank() }
+
+    val exactAddress: String?
+        get() = fullAddress?.takeIf { it.isNotBlank() }
             ?: addressLine?.takeIf { it.isNotBlank() }
 
     val isHighConfidenceVenue: Boolean
@@ -57,24 +63,27 @@ object LocationExpenseResolver {
         val cacheKey = gridKey(lat, lng)
         readCache(context, cacheKey, lat, lng)?.let { return it }
 
-        // 1. Overpass API: closest commercial venue / amenity / shop within 90m
-        val overpassResult = queryOverpassNearestPoi(lat, lng)
-        if (overpassResult != null && overpassResult.inferredCategory != null) {
-            writeCache(context, cacheKey, overpassResult)
-            return overpassResult
-        }
+        // 1. Overpass API: nearest commercial venue within 45m first, expanding to 100m
+        val overpassResult = queryOverpassNearestPoi(lat, lng, radiusMeters = 45)
+            ?: queryOverpassNearestPoi(lat, lng, radiusMeters = 100)
 
-        // 2. Nominatim reverse geocoding: venue or crisp Vietnamese street address
+        // 2. Nominatim reverse geocoding: crisp Vietnamese house number + street + ward + district
         val nominatimResult = queryNominatimReverse(lat, lng)
-        if (nominatimResult != null) {
-            val merged = if (overpassResult?.placeName != null) {
-                overpassResult.copy(
-                    addressLine = nominatimResult.addressLine,
-                    inferredCategory = overpassResult.inferredCategory ?: nominatimResult.inferredCategory
-                )
-            } else {
-                nominatimResult
-            }
+        if (overpassResult != null || nominatimResult != null) {
+            val merged = ResolvedLocationExpense(
+                latitude = lat,
+                longitude = lng,
+                placeName = overpassResult?.placeName ?: nominatimResult?.placeName,
+                addressLine = nominatimResult?.addressLine ?: overpassResult?.addressLine,
+                inferredCategory = overpassResult?.inferredCategory ?: nominatimResult?.inferredCategory,
+                confidenceDistanceMeters = overpassResult?.confidenceDistanceMeters
+                    ?: nominatimResult?.confidenceDistanceMeters,
+                source = when {
+                    overpassResult != null -> "overpass"
+                    else -> "nominatim"
+                },
+                fullAddress = nominatimResult?.fullAddress ?: overpassResult?.addressLine
+            )
             if (merged.bestLabel != null) {
                 writeCache(context, cacheKey, merged)
                 return merged
@@ -82,16 +91,18 @@ object LocationExpenseResolver {
         }
 
         // 3. Fallback to Android system Geocoder
-        val geocoderAddr = resolveWithAndroidGeocoder(context, lat, lng)
+        val (shortAddr, fullAddr) = resolveWithAndroidGeocoder(context, lat, lng)
         val fallback = ResolvedLocationExpense(
             latitude = lat,
             longitude = lng,
             placeName = overpassResult?.placeName,
-            addressLine = geocoderAddr,
+            addressLine = shortAddr,
             inferredCategory = overpassResult?.inferredCategory
-                ?: geocoderAddr?.let { inferCategoryFromText(it) },
+                ?: fullAddr?.let { inferCategoryFromText(it) }
+                ?: shortAddr?.let { inferCategoryFromText(it) },
             confidenceDistanceMeters = overpassResult?.confidenceDistanceMeters,
-            source = "geocoder"
+            source = "geocoder",
+            fullAddress = fullAddr ?: shortAddr
         )
         if (fallback.bestLabel != null) {
             writeCache(context, cacheKey, fallback)
@@ -99,18 +110,22 @@ object LocationExpenseResolver {
         return fallback
     }
 
-    private fun queryOverpassNearestPoi(lat: Double, lng: Double): ResolvedLocationExpense? {
+    private fun queryOverpassNearestPoi(
+        lat: Double,
+        lng: Double,
+        radiusMeters: Int = 90
+    ): ResolvedLocationExpense? {
         return runCatching {
             val query = """
                 [out:json][timeout:4];
                 (
-                  node(around:90,$lat,$lng)["amenity"]["name"];
-                  node(around:90,$lat,$lng)["shop"]["name"];
-                  node(around:90,$lat,$lng)["leisure"]["name"];
-                  node(around:90,$lat,$lng)["healthcare"]["name"];
-                  way(around:90,$lat,$lng)["amenity"]["name"];
-                  way(around:90,$lat,$lng)["shop"]["name"];
-                  way(around:90,$lat,$lng)["leisure"]["name"];
+                  node(around:$radiusMeters,$lat,$lng)["amenity"]["name"];
+                  node(around:$radiusMeters,$lat,$lng)["shop"]["name"];
+                  node(around:$radiusMeters,$lat,$lng)["leisure"]["name"];
+                  node(around:$radiusMeters,$lat,$lng)["healthcare"]["name"];
+                  way(around:$radiusMeters,$lat,$lng)["amenity"]["name"];
+                  way(around:$radiusMeters,$lat,$lng)["shop"]["name"];
+                  way(around:$radiusMeters,$lat,$lng)["leisure"]["name"];
                 );
                 out center 18;
             """.trimIndent()
@@ -188,15 +203,29 @@ object LocationExpenseResolver {
             val type = json.optString("type", "").trim()
             val addrObj = json.optJSONObject("address")
 
-            val road = addrObj?.optString("road", "").orEmpty().trim()
-            val suburb = listOf("quarter", "suburb", "neighbourhood", "village")
+            val houseNumber = addrObj?.optString("house_number", "").orEmpty().trim()
+            val road = listOf("road", "pedestrian", "footway", "residential")
+                .firstNotNullOfOrNull { k -> addrObj?.optString(k, "")?.trim()?.takeIf { it.isNotBlank() } }
+                .orEmpty()
+            val streetPart = when {
+                houseNumber.isNotBlank() && road.isNotBlank() -> "$houseNumber $road"
+                road.isNotBlank() -> road
+                else -> ""
+            }
+            val suburb = listOf("quarter", "suburb", "neighbourhood", "village", "hamlet")
                 .firstNotNullOfOrNull { k -> addrObj?.optString(k, "")?.trim()?.takeIf { it.isNotBlank() } }
             val district = listOf("city_district", "county", "town", "city")
                 .firstNotNullOfOrNull { k -> addrObj?.optString(k, "")?.trim()?.takeIf { it.isNotBlank() } }
 
             val shortAddress = listOfNotNull(
-                road.takeIf { it.isNotBlank() },
+                streetPart.takeIf { it.isNotBlank() },
                 suburb ?: district
+            ).distinct().joinToString(", ").takeIf { it.isNotBlank() }
+
+            val fullAddress = listOfNotNull(
+                streetPart.takeIf { it.isNotBlank() },
+                suburb,
+                district
             ).distinct().joinToString(", ").takeIf { it.isNotBlank() }
 
             val inferred = when (category.lowercase(Locale.ROOT)) {
@@ -218,26 +247,38 @@ object LocationExpenseResolver {
                 addressLine = shortAddress?.take(90),
                 inferredCategory = inferred,
                 confidenceDistanceMeters = if (inferred != null) 45 else null,
-                source = "nominatim"
+                source = "nominatim",
+                fullAddress = fullAddress?.take(120)
             )
         }.getOrNull()
     }
 
     @Suppress("DEPRECATION")
-    private fun resolveWithAndroidGeocoder(context: Context, lat: Double, lng: Double): String? {
+    private fun resolveWithAndroidGeocoder(context: Context, lat: Double, lng: Double): Pair<String?, String?> {
         return runCatching {
-            if (!Geocoder.isPresent()) return@runCatching null
+            if (!Geocoder.isPresent()) return@runCatching null to null
             val geocoder = Geocoder(context, Locale("vi", "VN"))
             val addresses = geocoder.getFromLocation(lat, lng, 1)
-            val addr = addresses?.firstOrNull() ?: return@runCatching null
-            listOfNotNull(
-                addr.featureName?.takeIf { it.length > 2 && !it.all { c -> c.isDigit() || c == '+' } },
-                addr.thoroughfare,
+            val addr = addresses?.firstOrNull() ?: return@runCatching null to null
+            val house = addr.subThoroughfare?.trim().orEmpty()
+            val street = addr.thoroughfare?.trim().orEmpty()
+            val streetPart = when {
+                house.isNotBlank() && street.isNotBlank() -> "$house $street"
+                street.isNotBlank() -> street
+                else -> addr.featureName?.takeIf { it.length > 2 && !it.all { c -> c.isDigit() || c == '+' } }
+            }
+            val shortAddr = listOfNotNull(
+                streetPart,
+                addr.subLocality ?: addr.subAdminArea
+            ).distinct().take(2).joinToString(", ").takeIf { it.isNotBlank() }
+            val fullAddr = listOfNotNull(
+                streetPart,
                 addr.subLocality,
                 addr.subAdminArea,
                 addr.adminArea
-            ).distinct().take(2).joinToString(", ").takeIf { it.isNotBlank() }
-        }.getOrNull()
+            ).distinct().take(3).joinToString(", ").takeIf { it.isNotBlank() }
+            shortAddr to fullAddr
+        }.getOrDefault(null to null)
     }
 
     fun mapOsmTagsToCategory(
@@ -433,7 +474,8 @@ object LocationExpenseResolver {
                 addressLine = json.optString("addr", "").takeIf { it.isNotBlank() },
                 inferredCategory = cat,
                 confidenceDistanceMeters = if (json.has("dist")) json.optInt("dist") else null,
-                source = "cache"
+                source = "cache",
+                fullAddress = json.optString("fullAddr", "").takeIf { it.isNotBlank() }
             )
         }.getOrNull()
     }
@@ -444,6 +486,7 @@ object LocationExpenseResolver {
                 put("ts", System.currentTimeMillis())
                 result.placeName?.let { put("place", it) }
                 result.addressLine?.let { put("addr", it) }
+                result.fullAddress?.let { put("fullAddr", it) }
                 result.inferredCategory?.let { put("cat", it.name) }
                 result.confidenceDistanceMeters?.let { put("dist", it) }
             }

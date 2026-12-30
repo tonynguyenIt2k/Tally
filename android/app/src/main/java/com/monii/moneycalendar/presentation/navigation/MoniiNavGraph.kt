@@ -49,6 +49,8 @@ import com.monii.moneycalendar.presentation.stats.StatsScreen
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.AppUpdateChecker
 import com.monii.moneycalendar.util.AppUpdateInfo
+import com.monii.moneycalendar.util.PhotoStorageManager
+import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
@@ -79,6 +81,8 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 fun MoniiNavGraph(
     session: SessionUiState,
     sessionViewModel: SessionViewModel,
+    initialOpenDate: LocalDate? = null,
+    onConsumedOpenDate: () -> Unit = {},
     calendarViewModel: CalendarViewModel = hiltViewModel(),
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
@@ -148,22 +152,40 @@ fun MoniiNavGraph(
         sessionViewModel.pushTransactionToCloud(tx)
         sessionViewModel.selectDate(tx.date)
         scope.launch(Dispatchers.IO) {
-            val (_, resolved) = TransactionLocationStore.captureAndResolve(context, tx.id)
-            if (resolved != null) {
+            val (meta, resolved) = TransactionLocationStore.captureAndResolve(context, tx.id)
+            val learned = if (tx.type == TransactionType.EXPENSE && tx.category == TransactionCategory.OTHER) {
+                SmartExpenseMemory.lookup(
+                    context = context,
+                    recipientKey = SmartExpenseMemory.normalizeRecipientKey(tx.title),
+                    lat = meta.latitude,
+                    lng = meta.longitude
+                )
+            } else {
+                null
+            }
+            if (resolved != null || learned != null) {
                 val shouldUpgradeCat = tx.type == TransactionType.EXPENSE &&
                     tx.category == TransactionCategory.OTHER &&
-                    resolved.isHighConfidenceVenue
-                val nextCategory = if (shouldUpgradeCat) resolved.inferredCategory ?: tx.category else tx.category
+                    (learned != null || resolved?.isHighConfidenceVenue == true)
+                val nextCategory = when {
+                    !shouldUpgradeCat -> tx.category
+                    learned != null -> learned.category
+                    else -> resolved?.inferredCategory ?: tx.category
+                }
                 val isGenericTitle = tx.title.equals("Khác", ignoreCase = true) ||
                     tx.title.equals("Chuyển khoản khác", ignoreCase = true)
-                val nextTitle = if (isGenericTitle && !resolved.placeName.isNullOrBlank()) {
-                    resolved.placeName
-                } else if (isGenericTitle && shouldUpgradeCat) {
-                    nextCategory.labelVi
-                } else {
-                    tx.title
+                val nextTitle = when {
+                    isGenericTitle && !learned?.preferredTitle.isNullOrBlank() -> learned!!.preferredTitle!!
+                    isGenericTitle && !resolved?.placeName.isNullOrBlank() -> resolved!!.placeName!!
+                    isGenericTitle && shouldUpgradeCat -> nextCategory.labelVi
+                    else -> tx.title
                 }
-                val venue = resolved.bestLabel
+                val venue = listOfNotNull(
+                    resolved?.placeName?.takeIf { it.isNotBlank() },
+                    resolved?.exactAddress?.takeIf { addr ->
+                        addr.isNotBlank() && (resolved.placeName.isNullOrBlank() || !addr.contains(resolved.placeName, ignoreCase = true))
+                    }
+                ).joinToString(" · ").takeIf { it.isNotBlank() } ?: resolved?.bestLabel
                 val nextNote = if (!venue.isNullOrBlank() &&
                     !(tx.note?.contains(venue, ignoreCase = true) == true)
                 ) {
@@ -185,9 +207,15 @@ fun MoniiNavGraph(
     }
 
     val deleteTxCompletely: (String) -> Unit = { id ->
+        val oldPhotoUri = extras.transactions.firstOrNull { it.id == id }?.photoUri
         calendarViewModel.deleteTransaction(id)
         sessionViewModel.deleteTransactionFromCloud(id)
         TransactionLocationStore.deleteMeta(context, id)
+        if (!oldPhotoUri.isNullOrBlank()) {
+            scope.launch(Dispatchers.IO) {
+                PhotoStorageManager.deleteIfManagedPhoto(context, oldPhotoUri)
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -204,6 +232,15 @@ fun MoniiNavGraph(
             popUpTo(MoniiRoute.Calendar.route) { saveState = true }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    LaunchedEffect(initialOpenDate) {
+        if (initialOpenDate != null) {
+            sessionViewModel.selectDate(initialOpenDate)
+            navigateToTab(MoniiRoute.Calendar.route)
+            detailDate = initialOpenDate
+            onConsumedOpenDate()
         }
     }
 
@@ -466,6 +503,27 @@ fun MoniiNavGraph(
                     sessionViewModel.pushTransactionToCloud(updated)
                     sessionViewModel.selectDate(updated.date)
                     editingTx = null
+
+                    scope.launch(Dispatchers.IO) {
+                        // Auto-delete old managed receipt photo if removed or replaced
+                        if (!target.photoUri.isNullOrBlank() && target.photoUri != updated.photoUri) {
+                            PhotoStorageManager.deleteIfManagedPhoto(context, target.photoUri)
+                        }
+                        // Teach on-device self-learning memory whenever the user edits an expense
+                        if (updated.type == TransactionType.EXPENSE) {
+                            val meta = TransactionLocationStore.getMeta(context, updated.id)
+                            SmartExpenseMemory.learnFromUserFeedback(
+                                context = context,
+                                recipientKey = meta?.recipientKey
+                                    ?: SmartExpenseMemory.normalizeRecipientKey(target.title),
+                                lat = meta?.latitude,
+                                lng = meta?.longitude,
+                                category = updated.category,
+                                title = updated.title,
+                                placeLabel = meta?.displayPlace
+                            )
+                        }
+                    }
                 }
             )
         }

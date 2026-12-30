@@ -1,5 +1,5 @@
-- Thêm thao tác vuốt ngang trên giao dịch: vuốt phải để Sửa, vuốt trái để Xóa (hoặc chạm trực tiếp để chỉnh sửa).
-- Khắc phục lỗi bản đồ chi tiêu bị tràn khung, ẩn nút nổi Camera/Mic ở tab Bản đồ để không chồng lấn.
-- Cải thiện nút phóng to/thu nhỏ và tự căn khung hiển thị các điểm chi tiêu trên bản đồ.
-- Nâng cấp nhận diện địa điểm & danh mục tự động từ GPS cho giao dịch ngân hàng và Tally Cam.
-- Làm gọn thông báo cập nhật ứng dụng để hiển thị rõ các cải tiến mới.
+- Tối ưu lưu ảnh hóa đơn & bữa ăn bằng định dạng WebP 720px (~45 KB/ảnh), giữ độ sắc nét nhưng giảm mạnh dung lượng bộ nhớ.
+- Tự động dọn file ảnh thừa khi bạn xóa hoặc thay ảnh giao dịch, kèm mục Nén WebP & dọn ảnh thừa trong tab Cá nhân.
+- Nâng cấp xác định địa chỉ chi tiết (số nhà, tên đường, phường/xã) và tên quán từ GPS + bản đồ mở miễn phí khi nhận thông báo chuyển khoản.
+- Thêm bộ nhớ tự học trên máy theo người nhận & địa điểm (~45m) giúp lần chuyển khoản sau tự phân loại chính xác hơn.
+- Bổ sung thông báo xác nhận nhanh 1 chạm ngay trên thanh thông báo cho các giao dịch chuyển khoản chưa rõ mục đích chi.

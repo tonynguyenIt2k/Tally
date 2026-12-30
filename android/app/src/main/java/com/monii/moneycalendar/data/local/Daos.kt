@@ -11,6 +11,15 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE dateIso LIKE :monthPrefix || '%' ORDER BY dateIso DESC, id DESC")
     fun observeByMonth(monthPrefix: String): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
+    suspend fun findById(id: String): TransactionEntity?
+
+    @Query("SELECT photoUri FROM transactions WHERE photoUri IS NOT NULL AND photoUri != ''")
+    suspend fun getAllPhotoUris(): List<String>
+
+    @Query("UPDATE transactions SET photoUri = :newUri WHERE photoUri = :oldUri")
+    suspend fun updatePhotoUri(oldUri: String, newUri: String)
+
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun countAll(): Int
 

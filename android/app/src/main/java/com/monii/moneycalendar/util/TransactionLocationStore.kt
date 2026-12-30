@@ -23,7 +23,9 @@ data class TransactionMeta(
     val timeText: String? = null,
     val inferredCategoryName: String? = null,
     val accuracyMeters: Float? = null,
-    val addressLine: String? = null
+    val addressLine: String? = null,
+    val fullAddress: String? = null,
+    val recipientKey: String? = null
 ) {
     val inferredCategory: TransactionCategory?
         get() = inferredCategoryName?.let {
@@ -32,6 +34,7 @@ data class TransactionMeta(
 
     val displayPlace: String?
         get() = placeName?.takeIf { it.isNotBlank() }
+            ?: fullAddress?.takeIf { it.isNotBlank() }
             ?: addressLine?.takeIf { it.isNotBlank() }
 }
 
@@ -176,6 +179,8 @@ object TransactionLocationStore {
         val cat = json.optString("cat", "").takeIf { it.isNotBlank() }
         val acc = if (json.has("acc") && !json.isNull("acc")) json.getDouble("acc").toFloat() else null
         val addr = json.optString("addr", "").takeIf { it.isNotBlank() }
+        val fullAddr = json.optString("fullAddr", "").takeIf { it.isNotBlank() }
+        val recipient = json.optString("recipient", "").takeIf { it.isNotBlank() }
         return TransactionMeta(
             latitude = lat,
             longitude = lng,
@@ -183,7 +188,9 @@ object TransactionLocationStore {
             timeText = time,
             inferredCategoryName = cat,
             accuracyMeters = acc,
-            addressLine = addr
+            addressLine = addr,
+            fullAddress = fullAddr,
+            recipientKey = recipient
         )
     }
 
@@ -197,6 +204,8 @@ object TransactionLocationStore {
                 if (!meta.inferredCategoryName.isNullOrBlank()) put("cat", meta.inferredCategoryName)
                 if (meta.accuracyMeters != null) put("acc", meta.accuracyMeters.toDouble())
                 if (!meta.addressLine.isNullOrBlank()) put("addr", meta.addressLine.take(120))
+                if (!meta.fullAddress.isNullOrBlank()) put("fullAddr", meta.fullAddress.take(150))
+                if (!meta.recipientKey.isNullOrBlank()) put("recipient", meta.recipientKey.take(100))
             }
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
@@ -225,13 +234,15 @@ object TransactionLocationStore {
         context: Context,
         txId: String,
         fallbackPlace: String? = null,
-        locationOverride: Location? = null
+        locationOverride: Location? = null,
+        recipientKey: String? = null
     ): TransactionMeta {
         val existing = getMeta(context, txId)
         val nowTime = existing?.timeText ?: LocalTime.now().format(TIME_FMT)
         val loc = locationOverride ?: getLastKnownLocation(context)
         val resolved = loc?.let { LocationExpenseResolver.resolveBlocking(context, it.latitude, it.longitude) }
         val place = resolved?.placeName?.takeIf { it.isNotBlank() }
+            ?: resolved?.fullAddress?.takeIf { it.isNotBlank() }
             ?: resolved?.addressLine?.takeIf { it.isNotBlank() }
             ?: fallbackPlace?.takeIf { it.isNotBlank() }
 
@@ -242,7 +253,9 @@ object TransactionLocationStore {
             timeText = nowTime,
             inferredCategoryName = resolved?.inferredCategory?.name,
             accuracyMeters = loc?.accuracy?.takeIf { it > 0f },
-            addressLine = resolved?.addressLine
+            addressLine = resolved?.addressLine,
+            fullAddress = resolved?.fullAddress,
+            recipientKey = recipientKey ?: existing?.recipientKey
         )
         saveMeta(context, txId, meta)
         return meta
@@ -250,18 +263,21 @@ object TransactionLocationStore {
 
     /**
      * Async variant that attempts a fresh GPS fix when cached coordinates are stale,
-     * resolves nearby POI + category, persists metadata, and returns the full resolution.
+     * resolves nearby POI + exact Vietnamese street address + category, persists metadata,
+     * and returns the full resolution.
      */
     suspend fun captureAndResolve(
         context: Context,
         txId: String,
-        fallbackPlace: String? = null
+        fallbackPlace: String? = null,
+        recipientKey: String? = null
     ): Pair<TransactionMeta, ResolvedLocationExpense?> {
         val existing = getMeta(context, txId)
         val nowTime = existing?.timeText ?: LocalTime.now().format(TIME_FMT)
         val loc = getBestLocation(context, allowFreshRequest = true)
         val resolved = loc?.let { LocationExpenseResolver.resolveBlocking(context, it.latitude, it.longitude) }
         val place = resolved?.placeName?.takeIf { it.isNotBlank() }
+            ?: resolved?.fullAddress?.takeIf { it.isNotBlank() }
             ?: resolved?.addressLine?.takeIf { it.isNotBlank() }
             ?: fallbackPlace?.takeIf { it.isNotBlank() }
         val meta = TransactionMeta(
@@ -271,7 +287,9 @@ object TransactionLocationStore {
             timeText = nowTime,
             inferredCategoryName = resolved?.inferredCategory?.name,
             accuracyMeters = loc?.accuracy?.takeIf { it > 0f },
-            addressLine = resolved?.addressLine
+            addressLine = resolved?.addressLine,
+            fullAddress = resolved?.fullAddress,
+            recipientKey = recipientKey ?: existing?.recipientKey
         )
         saveMeta(context, txId, meta)
         return meta to resolved

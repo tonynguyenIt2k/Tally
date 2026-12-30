@@ -14,6 +14,7 @@ import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.util.BankNotificationParser
+import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
 import dagger.hilt.EntryPoint
@@ -37,6 +38,7 @@ interface BankListenerEntryPoint {
 object BankAutoTrackPrefs {
     private const val PREFS_NAME = "tally_auto_track"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_QUICK_CONFIRM = "quick_confirm_enabled"
     private const val KEY_COUNT = "detected_count"
     private const val KEY_LAST_SUMMARY = "last_summary"
     private const val KEY_LAST_HASH = "last_hash"
@@ -52,6 +54,20 @@ object BankAutoTrackPrefs {
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean(KEY_ENABLED, enabled)
+                .apply()
+        }
+    }
+
+    fun isQuickConfirmEnabled(context: Context): Boolean = runCatching {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_QUICK_CONFIRM, true)
+    }.getOrDefault(true)
+
+    fun setQuickConfirmEnabled(context: Context, enabled: Boolean) {
+        runCatching {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_QUICK_CONFIRM, enabled)
                 .apply()
         }
     }
@@ -100,8 +116,11 @@ object BankAutoTrackPrefs {
  * grants Notification Access in Android Settings) and automatically saves them into
  * Room DB + Cloud Firestore.
  *
- * Uses nearby GPS venue detection to enrich generic bank transfer entries with the
- * real place name and likely expense category.
+ * Uses a 4-tier classification pipeline:
+ *  1. Strong bank merchant keywords
+ *  2. On-device self-learning memory (recipient name -> ~45m GPS cell)
+ *  3. Free OpenStreetMap Overpass/Nominatim nearby venue + exact Vietnamese street address
+ *  4. 1-tap quick confirmation notification whenever the transfer description is uncertain
  */
 class BankNotificationListenerService : NotificationListenerService() {
 
@@ -148,44 +167,73 @@ class BankNotificationListenerService : NotificationListenerService() {
                 // Persist immediately so we never miss a notification even offline
                 entryPoint.transactionDao().upsert(baseTx.toEntity(synced = false))
 
-                // Enrich with fresh GPS + nearby venue / category resolution
-                val (_, resolved) = TransactionLocationStore.captureAndResolve(
+                // Capture fresh GPS + resolve exact Vietnamese street address & nearby OSM venue
+                val (meta, resolved) = TransactionLocationStore.captureAndResolve(
                     context = applicationContext,
                     txId = baseTx.id,
-                    fallbackPlace = parsed.sourceLabel
+                    fallbackPlace = parsed.sourceLabel,
+                    recipientKey = parsed.recipientKey
                 )
 
-                val upgradedTx = if (resolved != null) {
-                    val shouldUpgradeCategory = baseTx.type == TransactionType.EXPENSE &&
-                        baseTx.category == TransactionCategory.OTHER &&
-                        resolved.isHighConfidenceVenue
-                    val nextCategory = if (shouldUpgradeCategory) {
-                        resolved.inferredCategory ?: baseTx.category
-                    } else {
-                        baseTx.category
-                    }
-                    val isGenericTitle = baseTx.title.equals("Chuyển khoản khác", ignoreCase = true) ||
-                        baseTx.title.equals("Khác", ignoreCase = true) ||
-                        baseTx.title.equals("Thanh toán", ignoreCase = true)
-                    val nextTitle = if (isGenericTitle && !resolved.placeName.isNullOrBlank()) {
-                        resolved.placeName
-                    } else if (isGenericTitle && shouldUpgradeCategory) {
-                        nextCategory.labelVi
-                    } else {
-                        baseTx.title
-                    }
-                    val venueLabel = resolved.bestLabel
-                    val nextNote = if (!venueLabel.isNullOrBlank() &&
-                        !venueLabel.equals(parsed.sourceLabel, ignoreCase = true)
-                    ) {
-                        "Tự ghi từ ${parsed.sourceLabel} · $venueLabel"
-                    } else {
-                        baseTx.note
-                    }
-                    baseTx.copy(title = nextTitle.take(60), category = nextCategory, note = nextNote)
+                // Tier 2 & 3: Check on-device learned recipient / ~45m GPS cell memory
+                val learned = if (baseTx.type == TransactionType.EXPENSE && !parsed.isStrongKeywordMatch) {
+                    SmartExpenseMemory.lookup(
+                        context = applicationContext,
+                        recipientKey = parsed.recipientKey,
+                        lat = meta.latitude,
+                        lng = meta.longitude
+                    )
                 } else {
-                    baseTx
+                    null
                 }
+
+                // Tier 4: OSM high-confidence venue fallback
+                val osmCategory = if (
+                    baseTx.type == TransactionType.EXPENSE &&
+                    !parsed.isStrongKeywordMatch &&
+                    learned == null &&
+                    resolved?.isHighConfidenceVenue == true
+                ) {
+                    resolved.inferredCategory
+                } else {
+                    null
+                }
+
+                val nextCategory = when {
+                    parsed.isStrongKeywordMatch -> baseTx.category
+                    learned != null -> learned.category
+                    osmCategory != null -> osmCategory
+                    else -> baseTx.category
+                }
+
+                val isGenericTitle = baseTx.title.equals("Chuyển khoản khác", ignoreCase = true) ||
+                    baseTx.title.equals("Khác", ignoreCase = true) ||
+                    baseTx.title.equals("Thanh toán", ignoreCase = true)
+
+                val nextTitle = when {
+                    learned != null && !learned.preferredTitle.isNullOrBlank() &&
+                        (isGenericTitle || learned.source == "recipient") -> learned.preferredTitle
+                    isGenericTitle && !resolved?.placeName.isNullOrBlank() -> resolved!!.placeName!!
+                    isGenericTitle && nextCategory != TransactionCategory.OTHER -> nextCategory.labelVi
+                    else -> baseTx.title
+                }
+
+                val exactLocationText = buildLocationSummary(
+                    placeName = resolved?.placeName ?: learned?.placeLabel,
+                    exactAddress = resolved?.exactAddress,
+                    sourceLabel = parsed.sourceLabel
+                )
+                val nextNote = if (!exactLocationText.isNullOrBlank()) {
+                    "Tự ghi từ ${parsed.sourceLabel} · $exactLocationText"
+                } else {
+                    baseTx.note
+                }
+
+                val upgradedTx = baseTx.copy(
+                    title = nextTitle.take(60),
+                    category = nextCategory,
+                    note = nextNote
+                )
 
                 if (upgradedTx != baseTx) {
                     entryPoint.transactionDao().upsert(upgradedTx.toEntity(synced = false))
@@ -195,7 +243,42 @@ class BankNotificationListenerService : NotificationListenerService() {
                 if (uid.isNotBlank()) {
                     TallyFirebase.pushTransaction(applicationContext, uid, upgradedTx)
                 }
+
+                // Ask user with a 1-tap confirmation notification when uncertain
+                val isHighConfidence = parsed.isStrongKeywordMatch || learned != null
+                if (
+                    upgradedTx.type == TransactionType.EXPENSE &&
+                    !isHighConfidence &&
+                    BankAutoTrackPrefs.isQuickConfirmEnabled(applicationContext)
+                ) {
+                    BankQuickConfirmNotifier.showQuickConfirm(
+                        context = applicationContext,
+                        tx = upgradedTx,
+                        sourceLabel = parsed.sourceLabel,
+                        addressOrPlace = exactLocationText
+                    )
+                }
             }
+        }
+    }
+
+    private fun buildLocationSummary(
+        placeName: String?,
+        exactAddress: String?,
+        sourceLabel: String
+    ): String? {
+        val cleanPlace = placeName?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals(sourceLabel, ignoreCase = true)
+        }
+        val cleanAddr = exactAddress?.trim()?.takeIf {
+            it.isNotBlank() && !it.equals(sourceLabel, ignoreCase = true)
+        }
+        return when {
+            cleanPlace != null && cleanAddr != null && !cleanAddr.contains(cleanPlace, ignoreCase = true) ->
+                "$cleanPlace · $cleanAddr".take(110)
+            cleanPlace != null -> cleanPlace.take(90)
+            cleanAddr != null -> cleanAddr.take(110)
+            else -> null
         }
     }
 }

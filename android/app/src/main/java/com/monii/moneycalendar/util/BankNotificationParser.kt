@@ -10,7 +10,9 @@ data class ParsedBankTransaction(
     val amountVnd: Long,
     val type: TransactionType,
     val category: TransactionCategory,
-    val sourceLabel: String
+    val sourceLabel: String,
+    val recipientKey: String? = null,
+    val isStrongKeywordMatch: Boolean = false
 )
 
 /**
@@ -153,14 +155,29 @@ object BankNotificationParser {
         val detailRaw = DESCRIPTION_HINT_REGEX.find(withoutBalance)?.groupValues?.getOrNull(1)?.trim()
             ?: notifText.trim()
         val (category, smartTitle) = classify(combinedFolded, detailRaw, type)
+        val recipientKey = extractRecipientKey(detailRaw, smartTitle)
+        val strongMatch = category != TransactionCategory.OTHER
 
         return ParsedBankTransaction(
             title = smartTitle.take(60),
             amountVnd = amountVnd,
             type = type,
             category = category,
-            sourceLabel = knownBankName ?: "Ngân hàng"
+            sourceLabel = knownBankName ?: "Ngân hàng",
+            recipientKey = recipientKey,
+            isStrongKeywordMatch = strongMatch
         )
+    }
+
+    private fun extractRecipientKey(detailRaw: String, smartTitle: String): String? {
+        // Common Vietnamese transfer format: "NGUYEN VAN DAI chuyen tien..." or "TOI QUAN PHO..."
+        val beforeTransferVerb = detailRaw
+            .split(Regex("""\b(?:chuyen khoan|chuyen tien|thanh toan|gui tien|ck|ct)\b""", RegexOption.IGNORE_CASE))
+            .firstOrNull()
+            ?.trim()
+        return SmartExpenseMemory.normalizeRecipientKey(beforeTransferVerb)
+            ?: SmartExpenseMemory.normalizeRecipientKey(detailRaw)
+            ?: SmartExpenseMemory.normalizeRecipientKey(smartTitle)
     }
 
     private fun parseDigits(raw: String): Long {

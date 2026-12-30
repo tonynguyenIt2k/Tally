@@ -63,6 +63,7 @@ import com.monii.moneycalendar.presentation.theme.ExpenseRedDark
 import com.monii.moneycalendar.presentation.theme.ForestPrimary
 import com.monii.moneycalendar.presentation.theme.IncomeGreenDark
 import com.monii.moneycalendar.util.LocationExpenseResolver
+import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.ResolvedLocationExpense
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
@@ -70,8 +71,6 @@ import com.monii.moneycalendar.util.parseVietnameseTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import java.time.LocalDate
 import java.util.UUID
 
@@ -893,33 +892,16 @@ private fun imageProxyToSquareBitmap(imageProxy: ImageProxy, mirrorHorizontally:
         if (mirrorHorizontally) postScale(-1f, 1f)
     }
     val oriented = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
-    return cropCenterSquareAndScale(oriented, targetSize = 1080)
+    return PhotoStorageManager.cropCenterSquareAndScale(oriented, targetSize = 720)
 }
 
 private fun loadSquareBitmapFromUri(context: Context, uri: Uri): Bitmap? = runCatching {
-    context.contentResolver.openInputStream(uri)?.use { stream ->
-        val decoded = BitmapFactory.decodeStream(stream) ?: return@runCatching null
-        cropCenterSquareAndScale(decoded, targetSize = 1080)
-    }
+    val saved = PhotoStorageManager.importFromGalleryUri(context, uri) ?: return@runCatching null
+    val path = Uri.parse(saved).path ?: return@runCatching null
+    val bmp = BitmapFactory.decodeFile(path)
+    PhotoStorageManager.deleteIfManagedPhoto(context, saved)
+    bmp
 }.getOrNull()
 
-private fun cropCenterSquareAndScale(src: Bitmap, targetSize: Int): Bitmap {
-    val size = minOf(src.width, src.height)
-    val x = (src.width - size) / 2
-    val y = (src.height - size) / 2
-    val squared = Bitmap.createBitmap(src, x, y, size, size)
-    return if (size > targetSize) {
-        Bitmap.createScaledBitmap(squared, targetSize, targetSize, true)
-    } else {
-        squared
-    }
-}
-
-private fun saveSquareReceiptBitmap(context: Context, bitmap: Bitmap): String? = runCatching {
-    val dir = File(context.filesDir, "receipts").apply { mkdirs() }
-    val file = File(dir, "locket_${System.currentTimeMillis()}.jpg")
-    FileOutputStream(file).use { out ->
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-    }
-    Uri.fromFile(file).toString()
-}.getOrNull()
+private fun saveSquareReceiptBitmap(context: Context, bitmap: Bitmap): String? =
+    PhotoStorageManager.saveSquareWebp(context, bitmap, prefix = "tally")

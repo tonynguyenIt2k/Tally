@@ -15,14 +15,17 @@ import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.repository.SettingsRepository
+import com.monii.moneycalendar.util.PhotoStorageManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 import java.time.YearMonth
 import javax.inject.Inject
@@ -358,6 +361,11 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             TallyFirebase.signOut(appContext)
             runCatching { seeder.clearAll() }
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    PhotoStorageManager.optimizeAndCleanup(appContext, emptySet()) { _, _ -> }
+                }
+            }
             prefs.logout()
         }
     }

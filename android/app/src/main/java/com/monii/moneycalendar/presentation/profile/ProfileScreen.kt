@@ -1,7 +1,11 @@
 package com.monii.moneycalendar.presentation.profile
 
+import android.Manifest
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,9 +38,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.BuildConfig
 import com.monii.moneycalendar.data.service.BankAutoTrackPrefs
+import com.monii.moneycalendar.data.service.BankQuickConfirmNotifier
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.AppUpdateChecker
 import com.monii.moneycalendar.util.AppUpdateInfo
+import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatVnd
@@ -65,8 +71,20 @@ fun ProfileScreen(
     // Bank notification auto-tracking state (refreshed when returning from Android Settings)
     var notifAccessGranted by remember { mutableStateOf(BankAutoTrackPrefs.isNotificationAccessGranted(context)) }
     var autoTrackEnabled by remember { mutableStateOf(BankAutoTrackPrefs.isEnabled(context)) }
+    var quickConfirmEnabled by remember { mutableStateOf(BankAutoTrackPrefs.isQuickConfirmEnabled(context)) }
+    var postNotifGranted by remember { mutableStateOf(BankQuickConfirmNotifier.hasPostNotificationPermission(context)) }
     var autoDetectedCount by remember { mutableIntStateOf(BankAutoTrackPrefs.getDetectedCount(context)) }
     var autoLastSummary by remember { mutableStateOf(BankAutoTrackPrefs.getLastSummary(context)) }
+
+    val postNotifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        postNotifGranted = granted
+        if (granted) {
+            quickConfirmEnabled = true
+            BankAutoTrackPrefs.setQuickConfirmEnabled(context, true)
+        }
+    }
 
     // Manual update checker state
     var checkingUpdate by remember { mutableStateOf(false) }
@@ -77,8 +95,11 @@ fun ProfileScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 notifAccessGranted = BankAutoTrackPrefs.isNotificationAccessGranted(context)
+                quickConfirmEnabled = BankAutoTrackPrefs.isQuickConfirmEnabled(context)
+                postNotifGranted = BankQuickConfirmNotifier.hasPostNotificationPermission(context)
                 autoDetectedCount = BankAutoTrackPrefs.getDetectedCount(context)
                 autoLastSummary = BankAutoTrackPrefs.getLastSummary(context)
+                viewModel.refreshStorageAndMemory()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -323,6 +344,145 @@ fun ProfileScreen(
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Cấp quyền đọc thông báo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                HorizontalDivider(color = cardBorder.copy(alpha = 0.7f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Thông báo xác nhận 1 chạm", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (quickConfirmEnabled && postNotifGranted) {
+                                "Gợi ý chọn nhanh danh mục ngay trên thanh thông báo khi chưa rõ mục đích chi."
+                            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !postNotifGranted) {
+                                "Bật để cấp quyền gửi thông báo xác nhận nhanh trên Android 13+."
+                            } else {
+                                "Đang tắt gợi ý xác nhận nhanh."
+                            },
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = quickConfirmEnabled && postNotifGranted,
+                        onCheckedChange = { checked ->
+                            if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !postNotifGranted) {
+                                postNotifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                quickConfirmEnabled = checked
+                                BankAutoTrackPrefs.setQuickConfirmEnabled(context, checked)
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // WebP Photo Storage & Self-Learning Location Memory Card
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Bộ nhớ ảnh & Tự học vị trí", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "WebP · Trên máy",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary
+                        )
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${state.photoStats.photoCount} ảnh · ${PhotoStorageManager.formatBytesVi(state.photoStats.totalBytes)}",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (state.photoStats.legacyJpgCount > 0) {
+                            "Có ${state.photoStats.legacyJpgCount} ảnh cũ định dạng lớn — chạm bên dưới để nén sang WebP 720px."
+                        } else {
+                            "Tự nén WebP 720px (~45 KB/ảnh) sắc nét và tự xóa file thừa khi bạn xóa giao dịch."
+                        },
+                        fontSize = 11.sp,
+                        lineHeight = 15.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                ProfileActionPill(
+                    label = if (state.isOptimizingPhotos) "Đang nén WebP & dọn ảnh thừa..."
+                    else "Nén WebP & dọn ảnh thừa",
+                    icon = Icons.Rounded.CleaningServices,
+                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
+                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    onClick = { viewModel.optimizeAndCleanupPhotos() }
+                )
+
+                if (!state.photoOptimizeSummary.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (isDarkTheme) Color(0xFF1F2E26) else Color(0xFFF0F7F0))
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = state.photoOptimizeSummary ?: "",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) Color(0xFFBDE3C4) else Color(0xFF284F37)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = cardBorder.copy(alpha = 0.7f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Đã học: ${state.memoryStats.recipientRuleCount} người nhận · ${state.memoryStats.locationRuleCount} địa điểm",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Mỗi lần bạn sửa giao dịch hoặc chạm nhanh trên thông báo, Tally tự ghi nhớ cho lần sau.",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (state.memoryStats.totalRules > 0) {
+                        TextButton(onClick = { viewModel.clearLearnedMemory() }) {
+                            Text("Đặt lại", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

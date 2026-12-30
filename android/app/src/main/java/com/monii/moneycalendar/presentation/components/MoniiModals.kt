@@ -3,11 +3,8 @@ package com.monii.moneycalendar.presentation.components
 import android.Manifest
 import android.app.Activity
 import android.content.ActivityNotFoundException
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.Settings
 import android.speech.RecognizerIntent
@@ -55,6 +52,7 @@ import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.LocationExpenseResolver
+import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatFullDate
 import com.monii.moneycalendar.util.formatVnd
@@ -62,8 +60,6 @@ import com.monii.moneycalendar.util.parseVietnameseTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import java.time.LocalDate
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -359,7 +355,13 @@ fun DayDetailSheet(
             transactions.forEach { tx ->
                 val isExp = tx.type == TransactionType.EXPENSE
                 val locMeta = metaMap[tx.id]
-                val placeLabel = locMeta?.displayPlace?.takeIf {
+                val combinedAddress = buildList {
+                    locMeta?.placeName?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    locMeta?.fullAddress?.takeIf { addr ->
+                        addr.isNotBlank() && none { it.equals(addr, ignoreCase = true) || addr.contains(it, ignoreCase = true) }
+                    }?.let { add(it) }
+                }.joinToString(" · ").takeIf { it.isNotBlank() } ?: locMeta?.displayPlace
+                val placeLabel = combinedAddress?.takeIf {
                     !it.equals(tx.note, ignoreCase = true) &&
                         !(tx.note?.contains(it, ignoreCase = true) == true)
                 }
@@ -540,7 +542,12 @@ fun AddTransactionSheet(
                     val resolved = withContext(Dispatchers.IO) {
                         LocationExpenseResolver.resolveBlocking(context, loc.latitude, loc.longitude)
                     }
-                    val label = resolved.bestLabel
+                    val label = listOfNotNull(
+                        resolved.placeName?.takeIf { it.isNotBlank() },
+                        resolved.exactAddress?.takeIf { addr ->
+                            addr.isNotBlank() && (resolved.placeName.isNullOrBlank() || !addr.contains(resolved.placeName, ignoreCase = true))
+                        }
+                    ).joinToString(" · ").takeIf { it.isNotBlank() } ?: resolved.bestLabel
                     if (!label.isNullOrBlank()) {
                         locationHint = label
                         if (title.isBlank() && !resolved.placeName.isNullOrBlank()) {
@@ -553,12 +560,14 @@ fun AddTransactionSheet(
                             note = if (note.isBlank()) label else "$note · $label"
                         }
                         editingTransaction?.let { tx ->
-                            val updatedMeta = TransactionLocationStore.captureAndSaveForTransaction(
-                                context = context,
-                                txId = tx.id,
-                                fallbackPlace = label,
-                                locationOverride = loc
-                            )
+                            val updatedMeta = withContext(Dispatchers.IO) {
+                                TransactionLocationStore.captureAndSaveForTransaction(
+                                    context = context,
+                                    txId = tx.id,
+                                    fallbackPlace = label,
+                                    locationOverride = loc
+                                )
+                            }
                             existingMeta = updatedMeta
                         }
                     } else {
@@ -578,14 +587,18 @@ fun AddTransactionSheet(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         if (uri != null) {
-            val saved = copyGalleryPhotoToFile(context, uri)
-            if (saved != null) {
-                realPhotoUri = saved
-                selectedPreset = null
-                errorMsg = null
-            } else {
-                realPhotoUri = uri.toString()
-                selectedPreset = null
+            scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    PhotoStorageManager.importFromGalleryUri(context, uri)
+                }
+                if (saved != null) {
+                    realPhotoUri = saved
+                    selectedPreset = null
+                    errorMsg = null
+                } else {
+                    realPhotoUri = uri.toString()
+                    selectedPreset = null
+                }
             }
         }
     }
@@ -863,7 +876,12 @@ fun AddTransactionSheet(
                         val resolved = withContext(Dispatchers.IO) {
                             LocationExpenseResolver.resolveBlocking(context, loc.latitude, loc.longitude)
                         }
-                        val label = resolved.bestLabel
+                        val label = listOfNotNull(
+                            resolved.placeName?.takeIf { it.isNotBlank() },
+                            resolved.exactAddress?.takeIf { addr ->
+                                addr.isNotBlank() && (resolved.placeName.isNullOrBlank() || !addr.contains(resolved.placeName, ignoreCase = true))
+                            }
+                        ).joinToString(" · ").takeIf { it.isNotBlank() } ?: resolved.bestLabel
                         if (!label.isNullOrBlank()) {
                             locationHint = if (resolved.inferredCategory != null) {
                                 "$label · ${resolved.inferredCategory.labelVi}"
@@ -882,12 +900,14 @@ fun AddTransactionSheet(
                                 }
                             }
                             editingTransaction?.let { tx ->
-                                existingMeta = TransactionLocationStore.captureAndSaveForTransaction(
-                                    context = context,
-                                    txId = tx.id,
-                                    fallbackPlace = label,
-                                    locationOverride = loc
-                                )
+                                existingMeta = withContext(Dispatchers.IO) {
+                                    TransactionLocationStore.captureAndSaveForTransaction(
+                                        context = context,
+                                        txId = tx.id,
+                                        fallbackPlace = label,
+                                        locationOverride = loc
+                                    )
+                                }
                             }
                         } else {
                             locationHint = "Đã lấy GPS nhưng chưa tìm thấy tên cửa hàng gần đây."
@@ -921,7 +941,10 @@ fun AddTransactionSheet(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = locationHint ?: existingMeta?.displayPlace ?: "Xác định địa điểm & danh mục từ GPS",
+                        text = locationHint
+                            ?: existingMeta?.fullAddress
+                            ?: existingMeta?.displayPlace
+                            ?: "Xác định địa điểm & danh mục từ GPS",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -929,8 +952,14 @@ fun AddTransactionSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (isResolvingLocation) "Đang tìm quán/cửa hàng quanh bạn..."
-                        else "Chạm để tự nhận diện quán ăn, cà phê, cửa hàng gần nhất",
+                        text = when {
+                            isResolvingLocation -> "Đang tìm địa chỉ & quán quanh bạn..."
+                            !existingMeta?.placeName.isNullOrBlank() &&
+                                !existingMeta?.fullAddress.isNullOrBlank() &&
+                                existingMeta?.placeName != existingMeta?.fullAddress ->
+                                existingMeta?.placeName.orEmpty()
+                            else -> "Chạm để tìm địa chỉ chi tiết & tự nhận diện quán gần nhất"
+                        },
                         fontSize = 10.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1236,7 +1265,8 @@ fun PhotoGallerySheet(
                                 MealPhotoArtwork(
                                     photoUri = tx.photoUri,
                                     contentDescription = tx.title,
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier.fillMaxSize(),
+                                    maxDecodePx = 720
                                 )
                                 Box(
                                     modifier = Modifier
@@ -1275,21 +1305,4 @@ fun PhotoGallerySheet(
             }
         }
     }
-}
-
-private fun copyGalleryPhotoToFile(context: Context, uri: Uri): String? {
-    return runCatching {
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            val decoded = BitmapFactory.decodeStream(stream) ?: return@runCatching null
-            val side = minOf(decoded.width, decoded.height)
-            val x = (decoded.width - side) / 2
-            val y = (decoded.height - side) / 2
-            val squared = Bitmap.createBitmap(decoded, x, y, side, side)
-            val finalBmp = if (side > 1080) Bitmap.createScaledBitmap(squared, 1080, 1080, true) else squared
-            val dir = File(context.filesDir, "receipts").apply { mkdirs() }
-            val file = File(dir, "gallery_${System.currentTimeMillis()}.jpg")
-            FileOutputStream(file).use { out -> finalBmp.compress(Bitmap.CompressFormat.JPEG, 88, out) }
-            Uri.fromFile(file).toString()
-        }
-    }.getOrNull()
 }

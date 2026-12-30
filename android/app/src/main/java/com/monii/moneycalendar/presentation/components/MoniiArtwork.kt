@@ -19,10 +19,12 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
 
 /**
  * Exact Compose port of TallyIcon from MoniiArtwork.tsx
@@ -303,11 +305,18 @@ val MEAL_PHOTO_PRESETS = listOf(
 fun MealPhotoArtwork(
     photoUri: String?,
     contentDescription: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxDecodePx: Int = 360
 ) {
     if (photoUri != null && !photoUri.startsWith("preset:")) {
+        val context = LocalContext.current
+        val request = ImageRequest.Builder(context)
+            .data(photoUri)
+            .size(maxDecodePx)
+            .crossfade(true)
+            .build()
         Image(
-            painter = rememberAsyncImagePainter(model = photoUri),
+            painter = rememberAsyncImagePainter(model = request),
             contentDescription = contentDescription,
             contentScale = ContentScale.Crop,
             modifier = modifier
