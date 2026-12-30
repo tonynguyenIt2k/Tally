@@ -198,8 +198,17 @@ fun ProfileScreen(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Lưu cục bộ (Offline · Room DB)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Sẵn sàng", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        text = if (state.isGuestMode || state.userEmail.isBlank()) "Lưu cục bộ (Offline · Room DB)" else "Firebase Auth & Room DB",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (state.isGuestMode || state.userEmail.isBlank()) "Offline" else "Đã kết nối",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
                 }
 
                 ProfileActionPill(

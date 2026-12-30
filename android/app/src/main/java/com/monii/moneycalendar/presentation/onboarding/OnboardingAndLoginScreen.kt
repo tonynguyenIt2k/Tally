@@ -1,5 +1,6 @@
 package com.monii.moneycalendar.presentation.onboarding
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,8 +21,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -55,9 +60,9 @@ private val SLIDES = listOf(
     ),
     OnboardingSlide(
         key = "control",
-        eyebrow = "03 · QUẢN LÝ CHỦ ĐỘNG",
-        title = "Kiểm soát hóa đơn & ngoại tuyến",
-        description = "Theo dõi tiền nhà, điện nước, Internet định kỳ. Toàn bộ dữ liệu được lưu an toàn ngay trên thiết bị với Room DB và dùng mượt khi không có mạng."
+        eyebrow = "03 · BẢO MẬT VỚI FIREBASE",
+        title = "Đồng bộ đám mây riêng tư",
+        description = "Đăng nhập bằng Google hoặc Email/Mật khẩu. Dữ liệu được tách riêng theo tài khoản với Cloud Firestore và vẫn dùng mượt khi ngoại tuyến."
     )
 )
 
@@ -208,7 +213,7 @@ private fun SlideIllustration(key: String) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = Color(0xFFF6D16C), modifier = Modifier.size(14.dp))
-                    Text("Lưu trữ Room DB offline · An toàn trên thiết bị", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFC9E3CF))
+                    Text("Firebase Auth & Firestore · Bảo mật theo tài khoản", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFC9E3CF))
                 }
             }
         }
@@ -323,9 +328,76 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 }
 
 @Composable
+private fun GoogleGIcon(modifier: Modifier = Modifier.size(18.dp)) {
+    Canvas(modifier = modifier) {
+        val stroke = size.minDimension * 0.21f
+        val inset = stroke / 2f + size.minDimension * 0.04f
+        val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+        val topLeft = Offset(inset, inset)
+        // Red top arc
+        drawArc(
+            color = Color(0xFFEA4335),
+            startAngle = -145f,
+            sweepAngle = 105f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        // Yellow left arc
+        drawArc(
+            color = Color(0xFFFBBC05),
+            startAngle = 145f,
+            sweepAngle = 75f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        // Green bottom arc
+        drawArc(
+            color = Color(0xFF34A853),
+            startAngle = 40f,
+            sweepAngle = 108f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        // Blue right arc
+        drawArc(
+            color = Color(0xFF4285F4),
+            startAngle = -12f,
+            sweepAngle = 55f,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = stroke, cap = StrokeCap.Butt)
+        )
+        // Blue crossbar
+        val cy = size.height / 2f
+        drawLine(
+            color = Color(0xFF4285F4),
+            start = Offset(size.width * 0.50f, cy),
+            end = Offset(size.width - inset + stroke * 0.1f, cy),
+            strokeWidth = stroke,
+            cap = StrokeCap.Butt
+        )
+    }
+}
+
+@Composable
 fun LoginScreen(
     isDarkTheme: Boolean,
-    onAuthenticated: (name: String, email: String, monthlyLimit: Long?) -> Unit,
+    busyAction: String?, // "GOOGLE" | "EMAIL" | "RESET" | null
+    errorMessage: String?,
+    noticeMessage: String?,
+    onBackToIntro: () -> Unit,
+    onClearMessages: () -> Unit,
+    onGoogleSignIn: () -> Unit,
+    onEmailSignIn: (email: String, password: String) -> Unit,
+    onEmailSignUp: (name: String, email: String, password: String, monthlyLimit: Long?) -> Unit,
+    onPasswordReset: (email: String) -> Unit,
     onGuestMode: () -> Unit
 ) {
     var mode by remember { mutableStateOf("LOGIN") } // LOGIN or SIGNUP
@@ -334,7 +406,10 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var budgetInput by remember { mutableStateOf("20000000") }
     var showPassword by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    val isBusy = busyAction != null
+    val displayedError = localError ?: errorMessage
 
     Column(
         modifier = Modifier
@@ -343,14 +418,32 @@ fun LoginScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable(enabled = !isBusy, onClick = onBackToIntro)
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Giới thiệu",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("Giới thiệu", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
-                    Text("Lưu trữ cục bộ an toàn", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                    Text("Firebase Auth", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                 }
             }
 
@@ -363,10 +456,53 @@ fun LoginScreen(
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Lưu lịch chi tiêu offline riêng tư trên thiết bị.",
+                    text = "Đồng bộ lịch chi tiêu riêng tư qua Google hoặc Email.",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Google Sign-In Button
+            OutlinedButton(
+                onClick = {
+                    localError = null
+                    onClearMessages()
+                    onGoogleSignIn()
+                },
+                enabled = !isBusy,
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = if (isDarkTheme) Color(0xFF1A2420) else Color.White,
+                    contentColor = if (isDarkTheme) Color(0xFFE7F2EB) else Color(0xFF1D3127)
+                ),
+                border = androidx.compose.foundation.BorderStroke(
+                    1.dp,
+                    if (isDarkTheme) Color(0xFF2D3E36) else Color(0xFFD4E0D5)
+                ),
+                modifier = Modifier.fillMaxWidth().height(46.dp)
+            ) {
+                if (busyAction == "GOOGLE") {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else {
+                    GoogleGIcon(modifier = Modifier.size(18.dp))
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Text("Tiếp tục với Google", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+            }
+
+            // Divider
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = if (isDarkTheme) Color(0xFF26342D) else Color(0xFFDCE5DC))
+                Text("hoặc dùng email", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(modifier = Modifier.weight(1f), color = if (isDarkTheme) Color(0xFF26342D) else Color(0xFFDCE5DC))
             }
 
             // Segmented Login / Signup Tabs
@@ -385,14 +521,20 @@ fun LoginScreen(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (active) (if (isDarkTheme) Color(0xFF2A3B32) else Color.White) else Color.Transparent)
-                            .clickable {
+                            .clickable(enabled = !isBusy) {
                                 mode = key
-                                errorMsg = null
+                                localError = null
+                                onClearMessages()
                             }
                             .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            label,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -414,6 +556,7 @@ fun LoginScreen(
                     onValueChange = { email = it },
                     label = { Text("Địa chỉ email") },
                     leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -429,6 +572,7 @@ fun LoginScreen(
                         }
                     },
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -442,40 +586,113 @@ fun LoginScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        Text(
+                            text = if (busyAction == "RESET") "Đang gửi email..." else "Quên mật khẩu?",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable(enabled = !isBusy) {
+                                localError = null
+                                onClearMessages()
+                                val trimmedEmail = email.trim()
+                                if (!trimmedEmail.contains("@")) {
+                                    localError = "Nhập email của bạn trước để nhận liên kết đặt lại mật khẩu."
+                                    return@clickable
+                                }
+                                onPasswordReset(trimmedEmail)
+                            }
+                        )
+                    }
                 }
 
-                if (!errorMsg.isNullOrBlank()) {
-                    Text(errorMsg ?: "", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                if (!displayedError.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isDarkTheme) Color(0xFF341E20) else Color(0xFFFDF2F2),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, if (isDarkTheme) Color(0xFF5D3035) else Color(0xFFF8CFCF), RoundedCornerShape(12.dp))
+                    ) {
+                        Text(
+                            text = displayedError,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+
+                if (!noticeMessage.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isDarkTheme) Color(0xFF1D3226) else Color(0xFFECF7EE),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, if (isDarkTheme) Color(0xFF2E553D) else Color(0xFFC6E6CB), RoundedCornerShape(12.dp))
+                    ) {
+                        Text(
+                            text = noticeMessage,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isDarkTheme) Color(0xFFA9E3B5) else Color(0xFF235436),
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
                 }
 
                 Button(
                     onClick = {
+                        localError = null
+                        onClearMessages()
                         val trimmedEmail = email.trim()
                         if (!trimmedEmail.contains("@")) {
-                            errorMsg = "Vui lòng nhập địa chỉ email hợp lệ."
+                            localError = "Vui lòng nhập địa chỉ email hợp lệ."
                             return@Button
                         }
                         if (password.length < 6) {
-                            errorMsg = "Mật khẩu cần tối thiểu 6 ký tự."
+                            localError = "Mật khẩu cần tối thiểu 6 ký tự."
                             return@Button
                         }
-                        val displayName = name.trim().ifBlank { trimmedEmail.substringBefore("@").ifBlank { "Minh Anh" } }
-                        val limit = if (mode == "SIGNUP") budgetInput.toLongOrNull()?.coerceAtLeast(100_000L) else null
-                        onAuthenticated(displayName, trimmedEmail, limit)
+                        if (mode == "SIGNUP") {
+                            val displayName = name.trim().ifBlank { trimmedEmail.substringBefore("@").ifBlank { "Minh Anh" } }
+                            val limit = budgetInput.toLongOrNull()?.coerceAtLeast(100_000L)
+                            onEmailSignUp(displayName, trimmedEmail, password, limit)
+                        } else {
+                            onEmailSignIn(trimmedEmail, password)
+                        }
                     },
+                    enabled = !isBusy,
                     colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text(if (mode == "LOGIN") "Đăng nhập vào Tally" else "Đăng ký & Bắt đầu", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    if (busyAction == "EMAIL") {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        if (mode == "LOGIN") "Đăng nhập bằng Email" else "Đăng ký & Gửi xác nhận",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(14.dp))
 
         OutlinedButton(
             onClick = onGuestMode,
+            enabled = !isBusy,
             shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth().height(46.dp)
         ) {

@@ -1,12 +1,22 @@
 package com.monii.moneycalendar.presentation.session
 
+import android.app.Activity
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.monii.moneycalendar.data.local.AppPreferences
+import com.monii.moneycalendar.data.local.BillDao
 import com.monii.moneycalendar.data.local.SampleDataSeeder
+import com.monii.moneycalendar.data.local.TransactionDao
+import com.monii.moneycalendar.data.mapper.toEntity
+import com.monii.moneycalendar.data.remote.FirebaseUserProfile
+import com.monii.moneycalendar.data.remote.TallyFirebase
+import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,27 +34,60 @@ data class SessionUiState(
     val isDarkTheme: Boolean = false,
     val userName: String = "Minh Anh",
     val userEmail: String = "",
+    val firebaseUid: String = "",
+    val authProvider: String = "",
+    val emailVerified: Boolean = false,
+    val authBusyAction: String? = null, // "GOOGLE" | "EMAIL" | "RESET" | null
+    val authError: String? = null,
+    val authNotice: String? = null,
     val currentMonth: YearMonth = YearMonth.of(2026, 12),
     val selectedDate: LocalDate = LocalDate.of(2026, 12, 29),
     val activeTourStep: Int? = null // 0..4 matching GuidedTour.tsx
 )
 
+private data class AuthTransientState(
+    val busyAction: String? = null,
+    val error: String? = null,
+    val notice: String? = null
+)
+
 @HiltViewModel
 class SessionViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
     private val prefs: AppPreferences,
     private val settingsRepository: SettingsRepository,
+    private val transactionDao: TransactionDao,
+    private val billDao: BillDao,
     private val seeder: SampleDataSeeder
 ) : ViewModel() {
 
     private val tourStepFlow = MutableStateFlow<Int?>(null)
     private val currentMonthFlow = MutableStateFlow(YearMonth.of(2026, 12))
     private val selectedDateFlow = MutableStateFlow(LocalDate.of(2026, 12, 29))
+    private val authTransientFlow = MutableStateFlow(AuthTransientState())
+    private val introOverrideFlow = MutableStateFlow(false)
 
     init {
-        // Auto-seed exact December 2026 preview data once if local DB is empty
         viewModelScope.launch {
-            if (!prefs.userState.value.hasSeededSample) {
-                seeder.seedIfEmpty()
+            runCatching {
+                if (!prefs.userState.value.hasSeededSample) {
+                    seeder.seedIfEmpty()
+                }
+            }
+            // Restore an active FirebaseAuth session if present on device
+            runCatching {
+                val existing = TallyFirebase.currentUser(appContext)
+                if (existing != null) {
+                    prefs.setLoggedIn(
+                        name = existing.name,
+                        email = existing.email,
+                        isGuest = false,
+                        firebaseUid = existing.uid,
+                        authProvider = existing.provider,
+                        emailVerified = existing.emailVerified
+                    )
+                    syncFromCloud(existing)
+                }
             }
         }
     }
@@ -53,15 +96,30 @@ class SessionViewModel @Inject constructor(
         prefs.userState,
         tourStepFlow,
         currentMonthFlow,
-        selectedDateFlow
-    ) { user, tourStep, month, date ->
+        selectedDateFlow,
+        authTransientFlow,
+        introOverrideFlow
+    ) { values ->
+        val user = values[0] as com.monii.moneycalendar.data.local.AppUserState
+        val tourStep = values[1] as Int?
+        val month = values[2] as YearMonth
+        val date = values[3] as LocalDate
+        val auth = values[4] as AuthTransientState
+        val forceIntro = values[5] as Boolean
+
         SessionUiState(
-            hasCompletedOnboarding = user.hasCompletedOnboarding,
+            hasCompletedOnboarding = user.hasCompletedOnboarding && !forceIntro,
             isLoggedIn = user.isLoggedIn,
             isGuestMode = user.isGuestMode,
             isDarkTheme = user.isDarkTheme,
             userName = user.userName,
             userEmail = user.userEmail,
+            firebaseUid = user.firebaseUid,
+            authProvider = user.authProvider,
+            emailVerified = user.emailVerified,
+            authBusyAction = auth.busyAction,
+            authError = auth.error,
+            authNotice = auth.notice,
             currentMonth = month,
             selectedDate = date,
             activeTourStep = tourStep
@@ -75,7 +133,10 @@ class SessionViewModel @Inject constructor(
             isGuestMode = prefs.userState.value.isGuestMode,
             isDarkTheme = prefs.userState.value.isDarkTheme,
             userName = prefs.userState.value.userName,
-            userEmail = prefs.userState.value.userEmail
+            userEmail = prefs.userState.value.userEmail,
+            firebaseUid = prefs.userState.value.firebaseUid,
+            authProvider = prefs.userState.value.authProvider,
+            emailVerified = prefs.userState.value.emailVerified
         )
     )
 
@@ -96,13 +157,86 @@ class SessionViewModel @Inject constructor(
     }
 
     fun finishOnboarding() {
+        introOverrideFlow.value = false
         prefs.setOnboardingCompleted()
+    }
+
+    fun backToIntro() {
+        authTransientFlow.value = AuthTransientState()
+        introOverrideFlow.value = true
+    }
+
+    fun clearAuthMessages() {
+        authTransientFlow.value = authTransientFlow.value.copy(error = null, notice = null)
+    }
+
+    fun signInWithGoogle(activity: Activity) {
+        viewModelScope.launch {
+            authTransientFlow.value = AuthTransientState(busyAction = "GOOGLE")
+            val result = TallyFirebase.signInWithGoogle(activity)
+            result.onSuccess { profile ->
+                completeFirebaseLogin(profile, monthlyLimit = null)
+                authTransientFlow.value = AuthTransientState()
+            }.onFailure { err ->
+                authTransientFlow.value = AuthTransientState(error = TallyFirebase.mapAuthErrorVi(err))
+            }
+        }
+    }
+
+    fun signInWithEmail(email: String, password: String) {
+        viewModelScope.launch {
+            authTransientFlow.value = AuthTransientState(busyAction = "EMAIL")
+            val result = TallyFirebase.signInWithEmail(appContext, email, password)
+            result.onSuccess { profile ->
+                completeFirebaseLogin(profile, monthlyLimit = null)
+                authTransientFlow.value = AuthTransientState()
+            }.onFailure { err ->
+                authTransientFlow.value = AuthTransientState(error = TallyFirebase.mapAuthErrorVi(err))
+            }
+        }
+    }
+
+    fun signUpWithEmail(name: String, email: String, password: String, monthlyLimit: Long?) {
+        viewModelScope.launch {
+            authTransientFlow.value = AuthTransientState(busyAction = "EMAIL")
+            val result = TallyFirebase.signUpWithEmail(appContext, name, email, password)
+            result.onSuccess { profile ->
+                completeFirebaseLogin(profile, monthlyLimit = monthlyLimit)
+                authTransientFlow.value = AuthTransientState(
+                    notice = "Đã tạo tài khoản và gửi email xác nhận."
+                )
+            }.onFailure { err ->
+                authTransientFlow.value = AuthTransientState(error = TallyFirebase.mapAuthErrorVi(err))
+            }
+        }
+    }
+
+    fun sendPasswordReset(email: String) {
+        viewModelScope.launch {
+            authTransientFlow.value = AuthTransientState(busyAction = "RESET")
+            val result = TallyFirebase.sendPasswordReset(appContext, email)
+            result.onSuccess {
+                authTransientFlow.value = AuthTransientState(
+                    notice = "Đã gửi email đặt lại mật khẩu. Vui lòng kiểm tra hộp thư (cả mục Spam)."
+                )
+            }.onFailure { err ->
+                authTransientFlow.value = AuthTransientState(error = TallyFirebase.mapAuthErrorVi(err))
+            }
+        }
     }
 
     fun signInLocal(name: String, email: String, isGuest: Boolean, monthlyLimit: Long? = null) {
         viewModelScope.launch {
-            seeder.seedIfEmpty()
-            prefs.setLoggedIn(name = name, email = email, isGuest = isGuest)
+            runCatching { seeder.seedIfEmpty() }
+            introOverrideFlow.value = false
+            prefs.setLoggedIn(
+                name = name,
+                email = email,
+                isGuest = isGuest,
+                firebaseUid = "",
+                authProvider = "guest",
+                emailVerified = false
+            )
             if (monthlyLimit != null) {
                 val cur = prefs.settings.value
                 settingsRepository.updateSettings(
@@ -120,9 +254,84 @@ class SessionViewModel @Inject constructor(
         }
     }
 
+    private suspend fun completeFirebaseLogin(profile: FirebaseUserProfile, monthlyLimit: Long?) {
+        runCatching { seeder.seedIfEmpty() }
+        introOverrideFlow.value = false
+        val cur = prefs.settings.value
+        val desiredSettings = BudgetSettings(
+            userName = profile.name,
+            monthlyLimitVnd = monthlyLimit ?: cur.monthlyLimitVnd,
+            lowThresholdVnd = cur.lowThresholdVnd,
+            highThresholdVnd = cur.highThresholdVnd
+        )
+        prefs.setLoggedIn(
+            name = profile.name,
+            email = profile.email,
+            isGuest = false,
+            firebaseUid = profile.uid,
+            authProvider = profile.provider,
+            emailVerified = profile.emailVerified
+        )
+        settingsRepository.updateSettings(desiredSettings)
+        if (!prefs.userState.value.hasCompletedTour) {
+            tourStepFlow.value = 0
+        }
+        syncFromCloud(profile)
+    }
+
+    private suspend fun syncFromCloud(profile: FirebaseUserProfile) {
+        runCatching {
+            val remoteSettings = TallyFirebase.ensureRemoteProfile(
+                appContext,
+                profile,
+                prefs.settings.value
+            ).getOrNull()
+            if (remoteSettings != null) {
+                settingsRepository.updateSettings(remoteSettings)
+            }
+            val remoteTxs = TallyFirebase.fetchRemoteTransactions(appContext, profile.uid).getOrNull()
+            if (!remoteTxs.isNullOrEmpty()) {
+                transactionDao.upsertAll(remoteTxs.map { it.toEntity(synced = true) })
+            }
+            val remoteBills = TallyFirebase.fetchRemoteBills(appContext, profile.uid).getOrNull()
+            if (!remoteBills.isNullOrEmpty()) {
+                billDao.upsertAll(remoteBills.map { it.toEntity() })
+            }
+        }
+    }
+
+    fun pushTransactionToCloud(tx: Transaction) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank()) return
+        viewModelScope.launch {
+            runCatching { TallyFirebase.pushTransaction(appContext, uid, tx) }
+        }
+    }
+
+    fun deleteTransactionFromCloud(txId: String) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank()) return
+        viewModelScope.launch {
+            runCatching { TallyFirebase.deleteRemoteTransaction(appContext, uid, txId) }
+        }
+    }
+
+    fun pushBillToCloud(bill: Bill) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank()) return
+        viewModelScope.launch {
+            runCatching { TallyFirebase.pushBill(appContext, uid, bill) }
+        }
+    }
+
     fun signOut() {
         tourStepFlow.value = null
-        prefs.logout()
+        authTransientFlow.value = AuthTransientState()
+        introOverrideFlow.value = false
+        viewModelScope.launch {
+            TallyFirebase.signOut(appContext)
+            prefs.logout()
+        }
     }
 
     fun toggleDarkTheme() {

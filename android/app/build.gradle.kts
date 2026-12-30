@@ -31,6 +31,13 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"https://api.monii.app/v1/\"")
+        buildConfigField("String", "FIREBASE_PROJECT_ID", "\"ai-studio-applet-webapp-4d6fa\"")
+        buildConfigField("String", "FIREBASE_APP_ID", "\"1:919947213366:web:badbd69918b0a42b317697\"")
+        buildConfigField("String", "FIREBASE_API_KEY", "\"AIzaSyDj8IVAi9YSGIRrOlqqzu96VHjhK1Sz9hQ\"")
+        buildConfigField("String", "FIREBASE_STORAGE_BUCKET", "\"ai-studio-applet-webapp-4d6fa.firebasestorage.app\"")
+        buildConfigField("String", "FIREBASE_SENDER_ID", "\"919947213366\"")
+        buildConfigField("String", "FIREBASE_DATABASE_ID", "\"ai-studio-moniimoneycalend-298d69e6-aa81-48b4-a8fe-72d671a95737\"")
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"919947213366-tff9ahr5n7jksbaioggku3qbnfp0p8ob.apps.googleusercontent.com\"")
     }
 
     signingConfigs {
@@ -107,7 +114,16 @@ dependencies {
 
     // Coroutines & Images
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.coroutines.play.services)
     implementation(libs.coil.compose)
+
+    // Firebase Auth & Cloud Firestore + Google Credential Manager
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services.auth)
+    implementation(libs.googleid)
 
     // Unit Testing — JUnit4 + MockK + Coroutines Test + Turbine
     testImplementation(libs.junit)

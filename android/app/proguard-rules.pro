@@ -1,5 +1,45 @@
-# Keep Retrofit DTOs & Gson models for release minification
--keepattributes Signature, InnerClasses, EnclosingMethod
+# Keep attributes needed by Hilt, Room, Retrofit, Gson, Coroutines, and Firebase
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+
+# App domain models, Room entities, DAOs, database implementation, and Retrofit DTOs
+-keep class com.monii.moneycalendar.data.local.** { *; }
 -keep class com.monii.moneycalendar.data.remote.** { *; }
+-keep class com.monii.moneycalendar.domain.model.** { *; }
+
+# Hilt & Dagger generated classes
+-keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }
+-keep @dagger.hilt.android.HiltAndroidApp class * { *; }
+-keep @dagger.hilt.android.AndroidEntryPoint class * { *; }
+-keep @dagger.hilt.android.lifecycle.HiltViewModel class * { *; }
+-keep class **_HiltModules* { *; }
+-keep class **_Factory { *; }
+-keep class **_MembersInjector { *; }
+-keep class **Dagger* { *; }
+-keep class * extends androidx.lifecycle.ViewModel {
+    <init>(...);
+}
+
+# Room generated implementations
+-keep class * extends androidx.room.RoomDatabase {
+    <init>();
+}
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao interface * { *; }
+-dontwarn androidx.room.paging.**
+
+# Retrofit & OkHttp & Gson
 -dontwarn okhttp3.**
 -dontwarn okio.**
+-keepclassmembers,allowobfuscation class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+
+# Firebase Auth, Firestore, Play Services, Credential Manager
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+-dontwarn io.grpc.**
+-dontwarn javax.naming.**

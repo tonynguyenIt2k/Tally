@@ -1,5 +1,6 @@
 package com.monii.moneycalendar.presentation.navigation
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,11 +70,30 @@ fun MoniiNavGraph(
         return
     }
 
+    val context = LocalContext.current
+
     if (!session.isLoggedIn) {
         LoginScreen(
             isDarkTheme = isDark,
-            onAuthenticated = { name, email, limit ->
-                sessionViewModel.signInLocal(name = name, email = email, isGuest = false, monthlyLimit = limit)
+            busyAction = session.authBusyAction,
+            errorMessage = session.authError,
+            noticeMessage = session.authNotice,
+            onBackToIntro = { sessionViewModel.backToIntro() },
+            onClearMessages = { sessionViewModel.clearAuthMessages() },
+            onGoogleSignIn = {
+                val activity = context as? Activity
+                if (activity != null) {
+                    sessionViewModel.signInWithGoogle(activity)
+                }
+            },
+            onEmailSignIn = { email, password ->
+                sessionViewModel.signInWithEmail(email, password)
+            },
+            onEmailSignUp = { name, email, password, limit ->
+                sessionViewModel.signUpWithEmail(name, email, password, limit)
+            },
+            onPasswordReset = { email ->
+                sessionViewModel.sendPasswordReset(email)
             },
             onGuestMode = {
                 sessionViewModel.signInLocal(name = "Minh Anh", email = "", isGuest = true)
@@ -333,7 +354,10 @@ fun MoniiNavGraph(
                 transactions = dayTxs,
                 isDarkTheme = isDark,
                 onDismiss = { detailDate = null },
-                onDeleteTx = { id -> calendarViewModel.deleteTransaction(id) },
+                onDeleteTx = { id ->
+                    calendarViewModel.deleteTransaction(id)
+                    sessionViewModel.deleteTransactionFromCloud(id)
+                },
                 onAddForDay = { targetDate ->
                     detailDate = null
                     addSheetState = targetDate to false
@@ -349,6 +373,7 @@ fun MoniiNavGraph(
                 onDismiss = { addSheetState = null },
                 onSave = { tx ->
                     calendarViewModel.addTransaction(tx)
+                    sessionViewModel.pushTransactionToCloud(tx)
                     sessionViewModel.selectDate(tx.date)
                     addSheetState = null
                 }
@@ -362,6 +387,7 @@ fun MoniiNavGraph(
                 onDismiss = { showVoiceSheet = false },
                 onSave = { tx ->
                     calendarViewModel.addTransaction(tx)
+                    sessionViewModel.pushTransactionToCloud(tx)
                     sessionViewModel.selectDate(tx.date)
                     showVoiceSheet = false
                 }
