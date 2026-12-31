@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                MoniiTheme(darkTheme = session.isDarkTheme) {
+                MoniiTheme(darkTheme = session.isDarkTheme, themeMode = session.themeMode) {
                     MoniiNavGraph(
                         session = session,
                         sessionViewModel = sessionViewModel,

@@ -25,12 +25,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
+import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
 
 /**
  * Exact Compose port of TallyIcon from MoniiArtwork.tsx
  */
 @Composable
 fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
+    val palette = currentMoniiPalette()
     Canvas(modifier = modifier) {
         val sx = size.width / 64f
         val sy = size.height / 64f
@@ -39,7 +41,7 @@ fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
         // App icon squircle gradient
         drawRoundRect(
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF355C47), Color(0xFF1F392C)),
+                colors = listOf(palette.iconTopStart, palette.iconTopEnd),
                 start = Offset.Zero,
                 end = Offset(64f * sx, 64f * sy)
             ),
@@ -55,13 +57,13 @@ fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
         )
         // Top calendar pegs
         drawRoundRect(
-            color = Color(0xFFDCEBD9),
+            color = palette.iconPeg,
             topLeft = Offset(21f * sx, 13f * sy),
             size = Size(4.5f * sx, 9f * sy),
             cornerRadius = CornerRadius(2.25f * u, 2.25f * u)
         )
         drawRoundRect(
-            color = Color(0xFFDCEBD9),
+            color = palette.iconPeg,
             topLeft = Offset(38.5f * sx, 13f * sy),
             size = Size(4.5f * sx, 9f * sy),
             cornerRadius = CornerRadius(2.25f * u, 2.25f * u)
@@ -74,7 +76,7 @@ fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
             cornerRadius = CornerRadius(9f * u, 9f * u)
         )
         drawRoundRect(
-            color = Color(0xFFF4F9F5),
+            color = Color(0xFFFDF8FA),
             topLeft = Offset(14f * sx, 18f * sy),
             size = Size(36f * sx, 32f * sy),
             cornerRadius = CornerRadius(9f * u, 9f * u),
@@ -82,19 +84,19 @@ fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
         )
         // 3 rising tally bars
         drawRoundRect(
-            color = Color(0xFFDCEBD9),
+            color = palette.iconPeg,
             topLeft = Offset(22f * sx, 30f * sy),
             size = Size(3.8f * sx, 12f * sy),
             cornerRadius = CornerRadius(1.9f * u, 1.9f * u)
         )
         drawRoundRect(
-            color = Color(0xFF8ED19C),
+            color = palette.iconBarAccent,
             topLeft = Offset(29.5f * sx, 27f * sy),
             size = Size(3.8f * sx, 15f * sy),
             cornerRadius = CornerRadius(1.9f * u, 1.9f * u)
         )
         drawRoundRect(
-            color = Color(0xFF8ED19C),
+            color = palette.iconBarAccent,
             topLeft = Offset(37f * sx, 25f * sy),
             size = Size(3.8f * sx, 17f * sy),
             cornerRadius = CornerRadius(1.9f * u, 1.9f * u)
@@ -115,6 +117,7 @@ fun TallyIcon(modifier: Modifier = Modifier.size(34.dp)) {
  */
 @Composable
 fun MoniiLogo(isDarkTheme: Boolean, modifier: Modifier = Modifier) {
+    val palette = currentMoniiPalette()
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
@@ -128,7 +131,7 @@ fun MoniiLogo(isDarkTheme: Boolean, modifier: Modifier = Modifier) {
                 lineHeight = 20.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.6).sp,
-                color = if (isDarkTheme) Color(0xFFE5F2EA) else Color(0xFF213A2D),
+                color = palette.headerTitle,
                 maxLines = 1
             )
             Text(
@@ -137,7 +140,7 @@ fun MoniiLogo(isDarkTheme: Boolean, modifier: Modifier = Modifier) {
                 lineHeight = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = 0.2.sp,
-                color = if (isDarkTheme) Color(0xFF96ACA0) else Color(0xFF6F8278),
+                color = palette.headerSubtitle,
                 maxLines = 1
             )
         }

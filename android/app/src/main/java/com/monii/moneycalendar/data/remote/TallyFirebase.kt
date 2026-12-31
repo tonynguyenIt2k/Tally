@@ -288,28 +288,45 @@ object TallyFirebase {
     suspend fun ensureRemoteProfile(
         context: Context,
         profile: FirebaseUserProfile,
-        settings: BudgetSettings
+        settings: BudgetSettings,
+        preferLocal: Boolean = false
     ): Result<BudgetSettings> = runCatching {
         val db = firestore(context) ?: return@runCatching settings
         val safeUid = sanitizeId(profile.uid)
         val ref = db.collection("users").document(safeUid)
         val snap = ref.get().await()
+        val low = settings.lowThresholdVnd.coerceIn(1_000L, 100_000_000L)
+        val high = settings.highThresholdVnd.coerceAtLeast(low + 1L).coerceAtMost(1_000_000_000L)
+        val safeLimit = settings.monthlyLimitVnd.coerceIn(100_000L, 10_000_000_000L)
         if (snap.exists()) {
+            if (preferLocal) {
+                if (profile.emailVerified) {
+                    val updates = hashMapOf<String, Any>(
+                        "userName" to settings.userName.trim().take(80).ifBlank { profile.name.take(80).ifBlank { "Minh Anh" } },
+                        "monthlyLimit" to safeLimit,
+                        "thresholdLow" to low,
+                        "thresholdHigh" to high,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    ref.update(updates).await()
+                }
+                return@runCatching settings
+            }
+            val remoteLow = (snap.getLong("thresholdLow") ?: settings.lowThresholdVnd).coerceAtLeast(1_000L)
+            val remoteHigh = (snap.getLong("thresholdHigh") ?: settings.highThresholdVnd).coerceAtLeast(remoteLow + 1L)
             return@runCatching BudgetSettings(
                 userName = snap.getString("userName")?.takeIf { it.isNotBlank() } ?: settings.userName,
                 monthlyLimitVnd = (snap.getLong("monthlyLimit") ?: settings.monthlyLimitVnd).coerceAtLeast(100_000L),
-                lowThresholdVnd = (snap.getLong("thresholdLow") ?: settings.lowThresholdVnd).coerceAtLeast(1_000L),
-                highThresholdVnd = (snap.getLong("thresholdHigh") ?: settings.highThresholdVnd).coerceAtLeast(settings.lowThresholdVnd + 1L)
+                lowThresholdVnd = remoteLow,
+                highThresholdVnd = remoteHigh
             )
         }
         if (profile.emailVerified) {
-            val low = settings.lowThresholdVnd.coerceIn(1_000L, 100_000_000L)
-            val high = settings.highThresholdVnd.coerceAtLeast(low + 1L).coerceAtMost(1_000_000_000L)
             val payload = hashMapOf<String, Any>(
                 "uid" to safeUid,
-                "userName" to profile.name.take(80).ifBlank { "Minh Anh" },
+                "userName" to settings.userName.trim().take(80).ifBlank { profile.name.take(80).ifBlank { "Minh Anh" } },
                 "email" to profile.email.take(160).ifBlank { "user@tally.local" },
-                "monthlyLimit" to settings.monthlyLimitVnd.coerceIn(100_000L, 10_000_000_000L),
+                "monthlyLimit" to safeLimit,
                 "thresholdLow" to low,
                 "thresholdHigh" to high,
                 "currency" to "₫",
@@ -320,6 +337,50 @@ object TallyFirebase {
             ref.set(payload).await()
         }
         settings
+    }
+
+    suspend fun updateRemoteProfileSettings(
+        context: Context,
+        uid: String,
+        settings: BudgetSettings
+    ): Result<Boolean> = runCatching {
+        val user = auth(context)?.currentUser ?: return@runCatching false
+        if (!user.isEmailVerified) return@runCatching false
+        val db = firestore(context) ?: return@runCatching false
+        val safeUid = sanitizeId(uid)
+        val ref = db.collection("users").document(safeUid)
+        val low = settings.lowThresholdVnd.coerceIn(1_000L, 100_000_000L)
+        val high = settings.highThresholdVnd.coerceAtLeast(low + 1L).coerceAtMost(1_000_000_000L)
+        val safeLimit = settings.monthlyLimitVnd.coerceIn(100_000L, 10_000_000_000L)
+        val safeName = settings.userName.trim().take(80).ifBlank {
+            user.displayName?.trim()?.take(80)?.ifBlank { "Minh Anh" } ?: "Minh Anh"
+        }
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            val updates = hashMapOf<String, Any>(
+                "userName" to safeName,
+                "monthlyLimit" to safeLimit,
+                "thresholdLow" to low,
+                "thresholdHigh" to high,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.update(updates).await()
+        } else {
+            val payload = hashMapOf<String, Any>(
+                "uid" to safeUid,
+                "userName" to safeName,
+                "email" to (user.email?.trim()?.take(160)?.ifBlank { "user@tally.local" } ?: "user@tally.local"),
+                "monthlyLimit" to safeLimit,
+                "thresholdLow" to low,
+                "thresholdHigh" to high,
+                "currency" to "₫",
+                "darkMode" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+        }
+        true
     }
 
     suspend fun fetchRemoteTransactions(context: Context, uid: String): Result<List<Transaction>> = runCatching {

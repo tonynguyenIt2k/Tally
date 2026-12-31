@@ -115,10 +115,11 @@ fun CalendarScreen(
         extras.bills.filter { !it.isPaid }.sortedBy { it.dueDate }.take(3)
     }
 
+    val palette = currentMoniiPalette()
     val cardBg = MaterialTheme.colorScheme.surface
-    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
-    val subtleBg = if (isDarkTheme) SurfaceSubtleDark else SurfaceSubtleLight
-    val subtleBorder = if (isDarkTheme) HeaderBorderDark else CardBorderLight
+    val cardBorder = palette.cardBorder
+    val subtleBg = palette.subtleBg
+    val subtleBorder = palette.subtleBorder
     val expenseColor = if (isDarkTheme) ExpenseRedDark else ExpenseRed
     val incomeColor = if (isDarkTheme) IncomeGreenDark else IncomeGreen
 
@@ -131,20 +132,20 @@ fun CalendarScreen(
             .padding(top = 4.dp, bottom = 116.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Forest Green Balance Card with MoniiMascot
+        // Hero Balance Card with MoniiMascot
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .shadow(
                     elevation = if (isDarkTheme) 4.dp else 12.dp,
                     shape = RoundedCornerShape(26.dp),
-                    ambientColor = ForestDeep.copy(alpha = 0.35f),
-                    spotColor = ForestDeep.copy(alpha = 0.35f)
+                    ambientColor = palette.heroDeep.copy(alpha = 0.35f),
+                    spotColor = palette.heroDeep.copy(alpha = 0.35f)
                 )
                 .clip(RoundedCornerShape(26.dp))
                 .background(
                     Brush.linearGradient(
-                        colors = listOf(ForestHeroStart, ForestMid, ForestDeep)
+                        colors = listOf(palette.heroStart, palette.heroMid, palette.heroDeep)
                     )
                 )
         ) {
@@ -155,7 +156,7 @@ fun CalendarScreen(
                     .offset(x = 24.dp, y = (-24).dp)
                     .size(140.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF5C896E).copy(alpha = 0.25f))
+                    .background(palette.heroGlow.copy(alpha = 0.25f))
             )
 
             // Mascot overlapping bottom-right inside card
@@ -236,7 +237,7 @@ fun CalendarScreen(
                     modifier = Modifier
                         .fillMaxWidth(0.92f)
                         .clip(CircleShape)
-                        .background(Color(0xFF1C2F25).copy(alpha = 0.72f))
+                        .background(palette.heroPillDark.copy(alpha = 0.72f))
                         .border(1.dp, Color.White.copy(alpha = 0.1f), CircleShape)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -274,19 +275,19 @@ fun CalendarScreen(
             Row(
                 modifier = Modifier
                     .clip(CircleShape)
-                    .background(if (isDarkTheme) Color(0xFF1D2823) else Color.White)
-                    .border(1.dp, if (isDarkTheme) Color(0xFF2E3F36) else Color(0xFFDCE5DC), CircleShape)
+                    .background(palette.headerChipBg)
+                    .border(1.dp, palette.headerBorder, CircleShape)
                     .clickable(onClick = onOpenGallery)
                     .padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2E6245), modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = palette.primarySoftText, modifier = Modifier.size(14.dp))
                 Text(
                     text = "$photoCount Ảnh",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2E6245)
+                    color = palette.primarySoftText
                 )
             }
         }
@@ -378,7 +379,7 @@ fun CalendarScreen(
                 }
 
                 // Legend Row
-                HorizontalDivider(color = if (isDarkTheme) Color(0xFF26342D) else Color(0xFFF0F4F0))
+                HorizontalDivider(color = palette.divider)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.Center,
@@ -431,7 +432,7 @@ fun CalendarScreen(
                     text = "Xem tất cả",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF315441),
+                    color = palette.primarySoftText,
                     modifier = Modifier.clickable(onClick = onOpenBillsTab)
                 )
             }
@@ -526,19 +527,20 @@ private fun CalendarDayCell(
     val isHigh = expense > highThreshold
     val compact = if (expense > 0L) formatCompactVnd(expense) else ""
 
+    val palette = currentMoniiPalette()
     val cellBg = when {
         hasPhoto -> Color.Transparent
         isLow -> if (isDarkTheme) HeatLowDark else HeatLowLight
         isMid -> if (isDarkTheme) HeatMidDark else HeatMidLight
         isHigh -> if (isDarkTheme) HeatHighDark else HeatHighLight
-        else -> if (isDarkTheme) CellEmptyDark else CellEmptyLight
+        else -> palette.emptyCellBg
     }
     val dayTextColor = when {
         hasPhoto -> Color.White
         isLow -> if (isDarkTheme) HeatLowTextDark else HeatLowTextLight
         isMid -> if (isDarkTheme) HeatMidTextDark else HeatMidTextLight
         isHigh -> if (isDarkTheme) HeatHighTextDark else HeatHighTextLight
-        else -> if (isDarkTheme) CellEmptyTextDark else CellEmptyTextLight
+        else -> palette.emptyCellText
     }
     val badgeTextColor = when {
         hasPhoto -> Color(0xFF1E3B2B)
@@ -547,7 +549,7 @@ private fun CalendarDayCell(
         else -> if (isDarkTheme) HeatLowBadgeDark else HeatLowBadgeLight
     }
     val shape = if (hasPhoto) CircleShape else RoundedCornerShape(13.dp)
-    val ringColor = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF2C4A3B)
+    val ringColor = palette.selectedRing
 
     Box(
         modifier = modifier
@@ -692,18 +694,19 @@ private fun UpcomingBillRow(
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(formatVnd(bill.amountVnd), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                val palette = currentMoniiPalette()
                 Box(
                     modifier = Modifier
                         .size(32.dp)
                         .clip(CircleShape)
-                        .border(1.dp, if (isDarkTheme) Color(0xFF34463D) else Color(0xFFD4DFD5), CircleShape)
+                        .border(1.dp, palette.headerBorder, CircleShape)
                         .clickable(onClick = onMarkPaid),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         Icons.Rounded.Check,
                         contentDescription = "Đánh dấu đã trả",
-                        tint = if (isDarkTheme) Color(0xFF9ED1B0) else Color(0xFF315441),
+                        tint = palette.primarySoftText,
                         modifier = Modifier.size(16.dp)
                     )
                 }

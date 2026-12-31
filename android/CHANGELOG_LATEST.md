@@ -1,5 +1,5 @@
-- Thêm 2 widget màn hình chính: Chi tiêu hôm nay (4×2) kèm tiến độ hạn mức tháng và Ghi nhanh gọn (2×2).
-- Chạm nút Ghi chi, Chụp hoặc Nói ngay trên widget để mở thẳng màn hình tương ứng trong Tally.
-- Tự động làm mới số liệu widget khi thêm/sửa/xóa giao dịch, nhận biến động ngân hàng hoặc đổi hạn mức tháng.
-- Bổ sung mục ghim nhanh Widget màn hình chính ngay trong tab Cá nhân.
-- Tăng cường xác minh chữ ký APK (v1 + v2 và apksigner) trong quy trình phát hành để giảm lỗi cài đặt.
+- Sửa dứt điểm lỗi sửa hạn mức chi tiêu tháng (ví dụ 2 triệu) bị tự động quay về 20 triệu do đồng bộ cloud ghi đè dữ liệu cũ.
+- Hiển thị quy đổi tiền tệ trực tiếp dưới ô nhập hạn mức và trạng thái đồng bộ rõ ràng khi lưu.
+- Thêm giao diện màu Hồng mới cùng bộ chọn nhanh 3 chế độ Sáng · Hồng · Tối trong tab Cá nhân và nút chuyển nhanh trên thanh đầu trang.
+- Đồng bộ màu sắc mới cho lịch chi tiêu, hóa đơn, thống kê, logo Tally, nút thao tác nhanh và hộp thoại cập nhật.
+- Bảo vệ quy trình phát hành APK: tự chặn xuất bản nếu thiếu khóa ký cố định và tự kiểm tra chữ ký SHA-1 trước khi cài bản cập nhật.

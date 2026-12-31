@@ -920,12 +920,13 @@ fun AddTransactionSheet(
             }
         }
 
+        val modalPalette = currentMoniiPalette()
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = if (isDarkTheme) Color(0xFF1D2A24) else Color(0xFFF2F7F3),
+            color = modalPalette.subtleBg,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, if (isDarkTheme) Color(0xFF2B3D34) else Color(0xFFDCE8DF), RoundedCornerShape(14.dp))
+                .border(1.dp, modalPalette.headerBorder, RoundedCornerShape(14.dp))
                 .clickable(enabled = !isResolvingLocation) { detectFromGps() }
         ) {
             Row(
@@ -936,7 +937,7 @@ fun AddTransactionSheet(
                 Icon(
                     imageVector = Icons.Rounded.MyLocation,
                     contentDescription = null,
-                    tint = if (isDarkTheme) Color(0xFF8ED19C) else ForestPrimary,
+                    tint = modalPalette.primarySoftText,
                     modifier = Modifier.size(16.dp)
                 )
                 Column(modifier = Modifier.weight(1f)) {

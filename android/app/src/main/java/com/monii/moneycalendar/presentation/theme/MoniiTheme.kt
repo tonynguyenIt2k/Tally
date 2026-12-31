@@ -78,10 +78,210 @@ val ArrowPillDark = Color(0xFF2B4235)
 val ArrowPillIconLight = Color(0xFF2B4A38)
 val ArrowPillIconDark = Color(0xFFB9E2C4)
 
+enum class AppThemeMode(val storageKey: String, val labelVi: String) {
+    LIGHT("light", "Sáng"),
+    PINK("pink", "Hồng"),
+    DARK("dark", "Tối");
+
+    val isDark: Boolean get() = this == DARK
+    val isPink: Boolean get() = this == PINK
+
+    fun next(): AppThemeMode = when (this) {
+        LIGHT -> PINK
+        PINK -> DARK
+        DARK -> LIGHT
+    }
+
+    companion object {
+        fun fromKey(raw: String?, fallbackDark: Boolean = false): AppThemeMode = when (raw?.lowercase()) {
+            "pink" -> PINK
+            "dark" -> DARK
+            "light" -> LIGHT
+            else -> if (fallbackDark) DARK else LIGHT
+        }
+    }
+}
+
+// Blossom Pink palette tokens
+val PinkPrimary = Color(0xFFC23B72)
+val PinkDeep = Color(0xFF8F2351)
+val PinkMid = Color(0xFFB63268)
+val PinkHeroStart = Color(0xFFD95B90)
+val PinkHeroGlow = Color(0xFFF59BC0)
+val PinkNavActiveLight = Color(0xFFFFD6E6)
+val PinkNavActiveTextLight = Color(0xFF7A1D45)
+val PinkBackgroundLight = Color(0xFFFFF5F8)
+val PinkCardBorderLight = Color(0xFFF7D9E5)
+val PinkHeaderBorderLight = Color(0xFFF4CFE0)
+val PinkSurfaceSubtleLight = Color(0xFFFFEFF5)
+val PinkCellEmptyLight = Color(0xFFFCEAF2)
+val PinkCellEmptyTextLight = Color(0xFF7F5366)
+val PinkArrowPillLight = Color(0xFFFCE0EC)
+val PinkArrowPillIconLight = Color(0xFF9B2C5B)
+val PinkSoftChipBg = Color(0xFFFEEAF2)
+val PinkAccentText = Color(0xFFA6295C)
+val PinkMutedText = Color(0xFF8C5F73)
+
 val DarkCardBorder = CardBorderDark
 val LightCardBorder = CardBorderLight
 
 val LocalIsDarkTheme = compositionLocalOf { false }
+val LocalAppThemeMode = compositionLocalOf { AppThemeMode.LIGHT }
+
+data class MoniiAccentPalette(
+    val isDark: Boolean,
+    val isPink: Boolean,
+    val heroStart: Color,
+    val heroMid: Color,
+    val heroDeep: Color,
+    val heroGlow: Color,
+    val heroPillDark: Color,
+    val heroSubText: Color,
+    val primary: Color,
+    val primarySoftBg: Color,
+    val primarySoftText: Color,
+    val cardBorder: Color,
+    val headerBorder: Color,
+    val subtleBg: Color,
+    val subtleBorder: Color,
+    val emptyCellBg: Color,
+    val emptyCellText: Color,
+    val navActiveBg: Color,
+    val navActiveFg: Color,
+    val navInactiveFg: Color,
+    val navBg: Color,
+    val arrowPillBg: Color,
+    val arrowPillFg: Color,
+    val fabBg: Color,
+    val fabBorder: Color,
+    val headerChipBg: Color,
+    val headerIconTint: Color,
+    val headerTitle: Color,
+    val headerSubtitle: Color,
+    val selectedRing: Color,
+    val divider: Color,
+    val iconTopStart: Color,
+    val iconTopEnd: Color,
+    val iconBarAccent: Color,
+    val iconPeg: Color
+)
+
+@Composable
+fun currentMoniiPalette(
+    mode: AppThemeMode = LocalAppThemeMode.current
+): MoniiAccentPalette = when (mode) {
+    AppThemeMode.DARK -> MoniiAccentPalette(
+        isDark = true,
+        isPink = false,
+        heroStart = ForestHeroStart,
+        heroMid = ForestMid,
+        heroDeep = ForestDeep,
+        heroGlow = Color(0xFF5C896E),
+        heroPillDark = Color(0xFF1C2F25),
+        heroSubText = Color(0xFFCDE0D2),
+        primary = ForestPrimary,
+        primarySoftBg = Color(0xFF1F3026),
+        primarySoftText = Color(0xFF9EE0AC),
+        cardBorder = CardBorderDark,
+        headerBorder = HeaderBorderDark,
+        subtleBg = SurfaceSubtleDark,
+        subtleBorder = HeaderBorderDark,
+        emptyCellBg = CellEmptyDark,
+        emptyCellText = CellEmptyTextDark,
+        navActiveBg = ForestNavActiveDark,
+        navActiveFg = ForestNavActiveTextDark,
+        navInactiveFg = Color(0xFF8CA296),
+        navBg = Color(0xFF19231F),
+        arrowPillBg = ArrowPillDark,
+        arrowPillFg = ArrowPillIconDark,
+        fabBg = Color(0xFF365443),
+        fabBorder = SageBackgroundDark,
+        headerChipBg = Color(0xFF1D2823),
+        headerIconTint = Color(0xFFE2EFE6),
+        headerTitle = Color(0xFFE5F2EA),
+        headerSubtitle = Color(0xFF96ACA0),
+        selectedRing = Color(0xFF9ED1B0),
+        divider = Color(0xFF26342D),
+        iconTopStart = Color(0xFF355C47),
+        iconTopEnd = Color(0xFF1F392C),
+        iconBarAccent = Color(0xFF8ED19C),
+        iconPeg = Color(0xFFDCEBD9)
+    )
+    AppThemeMode.PINK -> MoniiAccentPalette(
+        isDark = false,
+        isPink = true,
+        heroStart = PinkHeroStart,
+        heroMid = PinkMid,
+        heroDeep = PinkDeep,
+        heroGlow = PinkHeroGlow,
+        heroPillDark = Color(0xFF6B173B),
+        heroSubText = Color(0xFFFFDCE9),
+        primary = PinkPrimary,
+        primarySoftBg = PinkSoftChipBg,
+        primarySoftText = PinkAccentText,
+        cardBorder = PinkCardBorderLight,
+        headerBorder = PinkHeaderBorderLight,
+        subtleBg = PinkSurfaceSubtleLight,
+        subtleBorder = PinkCardBorderLight,
+        emptyCellBg = PinkCellEmptyLight,
+        emptyCellText = PinkCellEmptyTextLight,
+        navActiveBg = PinkNavActiveLight,
+        navActiveFg = PinkNavActiveTextLight,
+        navInactiveFg = PinkMutedText,
+        navBg = Color.White,
+        arrowPillBg = PinkArrowPillLight,
+        arrowPillFg = PinkArrowPillIconLight,
+        fabBg = PinkPrimary,
+        fabBorder = PinkBackgroundLight,
+        headerChipBg = Color.White,
+        headerIconTint = PinkAccentText,
+        headerTitle = Color(0xFF6A193C),
+        headerSubtitle = PinkMutedText,
+        selectedRing = PinkPrimary,
+        divider = Color(0xFFFBE5EE),
+        iconTopStart = Color(0xFFD95B90),
+        iconTopEnd = Color(0xFF8F2351),
+        iconBarAccent = Color(0xFFFFB8D5),
+        iconPeg = Color(0xFFFFE3EE)
+    )
+    AppThemeMode.LIGHT -> MoniiAccentPalette(
+        isDark = false,
+        isPink = false,
+        heroStart = ForestHeroStart,
+        heroMid = ForestMid,
+        heroDeep = ForestDeep,
+        heroGlow = Color(0xFF5C896E),
+        heroPillDark = Color(0xFF1C2F25),
+        heroSubText = Color(0xFFCDE0D2),
+        primary = ForestPrimary,
+        primarySoftBg = Color(0xFFEEF6EE),
+        primarySoftText = ForestPrimary,
+        cardBorder = CardBorderLight,
+        headerBorder = HeaderBorderLight,
+        subtleBg = SurfaceSubtleLight,
+        subtleBorder = CardBorderLight,
+        emptyCellBg = CellEmptyLight,
+        emptyCellText = CellEmptyTextLight,
+        navActiveBg = ForestNavActiveLight,
+        navActiveFg = ForestNavActiveTextLight,
+        navInactiveFg = Color(0xFF66766E),
+        navBg = Color.White,
+        arrowPillBg = ArrowPillLight,
+        arrowPillFg = ArrowPillIconLight,
+        fabBg = Color(0xFF365443),
+        fabBorder = SageBackgroundLight,
+        headerChipBg = Color.White,
+        headerIconTint = Color(0xFF2B4337),
+        headerTitle = Color(0xFF213A2D),
+        headerSubtitle = Color(0xFF6F8278),
+        selectedRing = Color(0xFF2C4A3B),
+        divider = Color(0xFFF0F4F0),
+        iconTopStart = Color(0xFF355C47),
+        iconTopEnd = Color(0xFF1F392C),
+        iconBarAccent = Color(0xFF8ED19C),
+        iconPeg = Color(0xFFDCEBD9)
+    )
+}
 
 private val LightColors = lightColorScheme(
     primary = ForestPrimary,
@@ -100,6 +300,27 @@ private val LightColors = lightColorScheme(
     onSurfaceVariant = Color(0xFF66796F),
     outline = Color(0xFFDCE5DC),
     outlineVariant = CardBorderLight,
+    error = ExpenseRed,
+    onError = Color.White
+)
+
+private val PinkColors = lightColorScheme(
+    primary = PinkPrimary,
+    onPrimary = Color.White,
+    primaryContainer = PinkNavActiveLight,
+    onPrimaryContainer = PinkNavActiveTextLight,
+    secondary = PinkMid,
+    onSecondary = Color.White,
+    secondaryContainer = Color(0xFFFCE2ED),
+    onSecondaryContainer = Color(0xFF7D1E47),
+    background = PinkBackgroundLight,
+    onBackground = Color(0xFF3A1928),
+    surface = CardLight,
+    onSurface = Color(0xFF3A1928),
+    surfaceVariant = PinkSurfaceSubtleLight,
+    onSurfaceVariant = PinkMutedText,
+    outline = PinkHeaderBorderLight,
+    outlineVariant = PinkCardBorderLight,
     error = ExpenseRed,
     onError = Color.White
 )
@@ -166,11 +387,20 @@ fun categorySoftBg(name: String): Color = when (name) {
 @Composable
 fun MoniiTheme(
     darkTheme: Boolean,
+    themeMode: AppThemeMode = if (darkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT,
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+    val scheme = when (themeMode) {
+        AppThemeMode.DARK -> DarkColors
+        AppThemeMode.PINK -> PinkColors
+        AppThemeMode.LIGHT -> LightColors
+    }
+    CompositionLocalProvider(
+        LocalIsDarkTheme provides themeMode.isDark,
+        LocalAppThemeMode provides themeMode
+    ) {
         MaterialTheme(
-            colorScheme = if (darkTheme) DarkColors else LightColors,
+            colorScheme = scheme,
             typography = MoniiTypography,
             content = content
         )

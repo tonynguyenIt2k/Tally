@@ -15,6 +15,7 @@ import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.repository.SettingsRepository
+import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -36,6 +37,7 @@ data class SessionUiState(
     val isLoggedIn: Boolean = false,
     val isGuestMode: Boolean = false,
     val isDarkTheme: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val userName: String = "Minh Anh",
     val userEmail: String = "",
     val firebaseUid: String = "",
@@ -117,6 +119,7 @@ class SessionViewModel @Inject constructor(
             isLoggedIn = user.isLoggedIn,
             isGuestMode = user.isGuestMode,
             isDarkTheme = user.isDarkTheme,
+            themeMode = user.themeMode,
             userName = user.userName,
             userEmail = user.userEmail,
             firebaseUid = user.firebaseUid,
@@ -137,6 +140,7 @@ class SessionViewModel @Inject constructor(
             isLoggedIn = prefs.userState.value.isLoggedIn,
             isGuestMode = prefs.userState.value.isGuestMode,
             isDarkTheme = prefs.userState.value.isDarkTheme,
+            themeMode = prefs.userState.value.themeMode,
             userName = prefs.userState.value.userName,
             userEmail = prefs.userState.value.userEmail,
             firebaseUid = prefs.userState.value.firebaseUid,
@@ -251,13 +255,14 @@ class SessionViewModel @Inject constructor(
             )
             if (monthlyLimit != null) {
                 val cur = prefs.settings.value
-                settingsRepository.updateSettings(
+                prefs.updateBudgetSettings(
                     BudgetSettings(
                         userName = name.trim().ifBlank { "Minh Anh" },
                         monthlyLimitVnd = monthlyLimit,
                         lowThresholdVnd = cur.lowThresholdVnd,
                         highThresholdVnd = cur.highThresholdVnd
-                    )
+                    ),
+                    markDirty = true
                 )
             }
             if (!prefs.userState.value.hasCompletedTour) {
@@ -278,6 +283,7 @@ class SessionViewModel @Inject constructor(
         selectedDateFlow.value = today
         introOverrideFlow.value = false
         val cur = prefs.settings.value
+        val hasExplicitLimit = monthlyLimit != null
         val desiredSettings = BudgetSettings(
             userName = profile.name,
             monthlyLimitVnd = monthlyLimit ?: if (switchedAccount) 20_000_000L else cur.monthlyLimitVnd,
@@ -292,7 +298,8 @@ class SessionViewModel @Inject constructor(
             authProvider = profile.provider,
             emailVerified = profile.emailVerified
         )
-        settingsRepository.updateSettings(desiredSettings)
+        val keepDirty = if (hasExplicitLimit) true else (!switchedAccount && prefs.isSettingsDirty())
+        prefs.updateBudgetSettings(desiredSettings, markDirty = keepDirty)
         if (!prefs.userState.value.hasCompletedTour) {
             tourStepFlow.value = 0
         }
@@ -304,13 +311,23 @@ class SessionViewModel @Inject constructor(
         replaceLocalOnEmpty: Boolean = false
     ) {
         runCatching {
-            val remoteSettings = TallyFirebase.ensureRemoteProfile(
+            val localDirty = prefs.isSettingsDirty()
+            val localSettings = prefs.settings.value
+            val remoteResult = TallyFirebase.ensureRemoteProfile(
                 appContext,
                 profile,
-                prefs.settings.value
-            ).getOrNull()
-            if (remoteSettings != null) {
-                settingsRepository.updateSettings(remoteSettings)
+                localSettings,
+                preferLocal = localDirty
+            )
+            if (localDirty) {
+                if (remoteResult.isSuccess && profile.emailVerified) {
+                    prefs.markSettingsDirty(false)
+                }
+            } else {
+                val remoteSettings = remoteResult.getOrNull()
+                if (remoteSettings != null) {
+                    prefs.updateBudgetSettings(remoteSettings, markDirty = false)
+                }
             }
             val remoteTxs = TallyFirebase.fetchRemoteTransactions(appContext, profile.uid).getOrNull()
             if (remoteTxs != null) {
@@ -373,7 +390,15 @@ class SessionViewModel @Inject constructor(
     }
 
     fun toggleDarkTheme() {
-        prefs.setDarkTheme(!prefs.userState.value.isDarkTheme)
+        cycleThemeMode()
+    }
+
+    fun cycleThemeMode() {
+        prefs.setThemeMode(prefs.userState.value.themeMode.next())
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.setThemeMode(mode)
     }
 
     fun replayTour() {

@@ -17,6 +17,11 @@ on:
           - patch
           - minor
           - major
+      allow_temp_key:
+        description: 'Allow temporary signing key if GitHub Secrets are not set yet (causes update conflict on existing installs)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -179,6 +184,7 @@ jobs:
           SECRET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SECRET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALLOW_TEMP_KEY: ${{ github.event.inputs.allow_temp_key || 'false' }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_KEYSTORE_PASSWORD" ] && [ -n "$SECRET_KEY_ALIAS" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d ' \r\n\t' | base64 --decode > app/release.jks
@@ -186,8 +192,7 @@ jobs:
             echo "store_pass=${SECRET_KEYSTORE_PASSWORD}" >> "$GITHUB_OUTPUT"
             echo "key_alias=${SECRET_KEY_ALIAS}" >> "$GITHUB_OUTPUT"
             echo "key_pass=${SECRET_KEY_PASSWORD}" >> "$GITHUB_OUTPUT"
-          else
-            # Fallback: generate a temporary signing key so GitHub still outputs a real Release APK (never -debug)
+          elif [ "$ALLOW_TEMP_KEY" = "true" ]; then
             EPHEMERAL_PASS="$(openssl rand -hex 16)"
             echo "::add-mask::$EPHEMERAL_PASS"
             rm -f app/release.jks
@@ -201,7 +206,28 @@ jobs:
             echo "store_pass=${EPHEMERAL_PASS}" >> "$GITHUB_OUTPUT"
             echo "key_alias=tally-release" >> "$GITHUB_OUTPUT"
             echo "key_pass=${EPHEMERAL_PASS}" >> "$GITHUB_OUTPUT"
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secrets not set — signed with a temporary release key. Add the 4 GitHub secrets so future APKs share the exact same SHA-1 and update seamlessly."
+            echo "::warning::Built with allow_temp_key=true — SHA-1 differs from previous releases and will conflict on in-place updates."
+          else
+            {
+              echo "### ❌ Thiếu khóa ký APK cố định (Permanent Signing Keystore Missing)"
+              echo ""
+              echo "Để chấm dứt vĩnh viễn lỗi **\"gói xung đột với một gói hiện có\"** khi cập nhật Tally, workflow đã dừng xuất bản thay vì tự tạo khóa tạm mới."
+              echo ""
+              echo "**Thiết lập 1 lần duy nhất (30 giây):**"
+              echo '```bash'
+              echo "cd android && bash scripts/setup-signing.sh"
+              echo '```'
+              echo ""
+              echo "Hoặc thêm 4 **GitHub Repository Secrets** tại **Settings → Secrets and variables → Actions**:"
+              echo "- \`ANDROID_KEYSTORE_BASE64\`"
+              echo "- \`ANDROID_KEYSTORE_PASSWORD\`"
+              echo "- \`ANDROID_KEY_ALIAS\`"
+              echo "- \`ANDROID_KEY_PASSWORD\`"
+              echo ""
+              echo "Sau khi cấu hình, chạy lại workflow này — mọi bản phát hành về sau sẽ dùng chung 1 chữ ký duy nhất và cập nhật đè mượt mà không bao giờ cần gỡ app nữa."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Missing ANDROID_KEYSTORE_BASE64 / PASSWORD / ALIAS secrets. Refusing to publish a conflicting temporary-signed APK."
+            exit 1
           fi
 
       - name: Build Release APK
@@ -262,7 +288,7 @@ jobs:
           fi
           rm -f "app/${KEYSTORE_PATH}"
           if [ "${{ steps.keystore.outputs.signing_mode }}" = "temporary" ]; then
-            SIGNING_NOTE="Signed with temporary release key (configure ANDROID_KEYSTORE_BASE64 secrets for permanent SHA-1 & in-place updates)"
+            SIGNING_NOTE="Signed with temporary release key (manual override)"
           else
             SIGNING_NOTE="Signed with permanent release keystore"
           fi

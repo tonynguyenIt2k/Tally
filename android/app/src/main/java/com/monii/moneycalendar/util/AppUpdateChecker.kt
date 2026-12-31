@@ -37,7 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.monii.moneycalendar.BuildConfig
 import com.monii.moneycalendar.presentation.theme.AmberWarning
 import com.monii.moneycalendar.presentation.theme.AmberWarningDark
-import com.monii.moneycalendar.presentation.theme.ForestPrimary
+import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,6 +69,7 @@ sealed interface UpdateCheckResult {
 sealed interface ApkInstallResult {
     data object Launched : ApkInstallResult
     data object NeedsInstallPermission : ApkInstallResult
+    data class SignatureMismatch(val currentSha1: String, val nextSha1: String) : ApkInstallResult
     data class Error(val message: String) : ApkInstallResult
 }
 
@@ -252,10 +253,28 @@ object AppUpdateChecker {
         }
     }
 
+    fun openAppInfoSettings(context: Context) {
+        runCatching {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+        }
+    }
+
     fun installDownloadedApk(context: Context, apkFile: File): ApkInstallResult {
         if (!canRequestPackageInstalls(context)) {
             openInstallPermissionSettings(context)
             return ApkInstallResult.NeedsInstallPermission
+        }
+        val currentSha1 = getAppSigningSha1(context)
+        val nextSha1 = getApkSigningSha1(context, apkFile)
+        if (!currentSha1.isNullOrBlank() &&
+            !nextSha1.isNullOrBlank() &&
+            !currentSha1.equals(nextSha1, ignoreCase = true)
+        ) {
+            return ApkInstallResult.SignatureMismatch(currentSha1 = currentSha1, nextSha1 = nextSha1)
         }
         return runCatching {
             val uri = FileProvider.getUriForFile(
@@ -286,6 +305,28 @@ object AppUpdateChecker {
                 sigs?.firstOrNull()?.toByteArray()
             } else {
                 val pkgInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+                pkgInfo.signatures?.firstOrNull()?.toByteArray()
+            } ?: return@runCatching null
+            val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
+            digest.joinToString(":") { b -> String.format(Locale.US, "%02X", b) }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    fun getApkSigningSha1(context: Context, apkFile: File): String? {
+        return runCatching {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val pkgInfo = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return@runCatching null
+            val certBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val info = pkgInfo.signingInfo ?: return@runCatching null
+                val sigs = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+                sigs?.firstOrNull()?.toByteArray()
+            } else {
                 pkgInfo.signatures?.firstOrNull()?.toByteArray()
             } ?: return@runCatching null
             val digest = MessageDigest.getInstance("SHA-1").digest(certBytes)
@@ -401,6 +442,7 @@ fun UpdateAvailableDialog(
     var waitingForInstallPermission by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isWarning by remember { mutableStateOf(false) }
+    var hasSignatureMismatch by remember { mutableStateOf(false) }
 
     // Automatically resume installer the moment user returns from Settings after enabling "Allow from this source"
     DisposableEffect(lifecycleOwner, downloadedApk, waitingForInstallPermission) {
@@ -411,11 +453,18 @@ fun UpdateAvailableDialog(
                     waitingForInstallPermission = false
                     when (val res = AppUpdateChecker.installDownloadedApk(context, file)) {
                         ApkInstallResult.Launched -> {
+                            hasSignatureMismatch = false
                             statusMessage = "Đang mở trình cập nhật Android..."
                             isWarning = false
                         }
                         ApkInstallResult.NeedsInstallPermission -> Unit
+                        is ApkInstallResult.SignatureMismatch -> {
+                            hasSignatureMismatch = true
+                            statusMessage = "Bản mới khác chữ ký với bản đang cài (cũ: ${res.currentSha1.take(11)}… · mới: ${res.nextSha1.take(11)}…). Hãy gỡ bản cũ 1 lần rồi cài bản mới."
+                            isWarning = true
+                        }
                         is ApkInstallResult.Error -> {
+                            hasSignatureMismatch = false
                             statusMessage = res.message
                             isWarning = true
                         }
@@ -427,9 +476,10 @@ fun UpdateAvailableDialog(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val palette = currentMoniiPalette()
     val bg = if (isDarkTheme) Color(0xFF17221D) else Color.White
-    val border = if (isDarkTheme) Color(0xFF2B3D34) else Color(0xFFE0EBE1)
-    val noteBg = if (isDarkTheme) Color(0xFF1E2B25) else Color(0xFFF3F8F3)
+    val border = palette.cardBorder
+    val noteBg = palette.subtleBg
     val sizeLabel = if (info.apkSizeBytes > 0L) {
         val mb = info.apkSizeBytes.toDouble() / (1024.0 * 1024.0)
         String.format(Locale.US, " · %.1f MB", mb)
@@ -439,10 +489,13 @@ fun UpdateAvailableDialog(
 
     val startInstallOrDownload: () -> Unit = {
         val existingFile = downloadedApk
-        if (existingFile != null && existingFile.exists()) {
+        if (hasSignatureMismatch) {
+            AppUpdateChecker.openAppInfoSettings(context)
+        } else if (existingFile != null && existingFile.exists()) {
             when (val res = AppUpdateChecker.installDownloadedApk(context, existingFile)) {
                 ApkInstallResult.Launched -> {
-                    statusMessage = "Đang mở trình cài đặt. Nếu máy báo gói không hợp lệ / xung đột (khác chữ ký bản cũ), hãy gỡ bản cũ rồi cài lại."
+                    hasSignatureMismatch = false
+                    statusMessage = "Đang mở trình cập nhật Android."
                     isWarning = false
                 }
                 ApkInstallResult.NeedsInstallPermission -> {
@@ -450,7 +503,13 @@ fun UpdateAvailableDialog(
                     statusMessage = "Hãy bật 'Cho phép từ nguồn này' cho Tally rồi quay lại — trình cài đặt sẽ tự mở."
                     isWarning = true
                 }
+                is ApkInstallResult.SignatureMismatch -> {
+                    hasSignatureMismatch = true
+                    statusMessage = "Bản mới khác chữ ký với bản đang cài (cũ: ${res.currentSha1.take(11)}… · mới: ${res.nextSha1.take(11)}…). Hãy gỡ bản cũ 1 lần rồi cài bản mới."
+                    isWarning = true
+                }
                 is ApkInstallResult.Error -> {
+                    hasSignatureMismatch = false
                     statusMessage = res.message
                     isWarning = true
                 }
@@ -463,6 +522,7 @@ fun UpdateAvailableDialog(
             progressPct = 0
             statusMessage = null
             isWarning = false
+            hasSignatureMismatch = false
             scope.launch {
                 val res = AppUpdateChecker.downloadApkInApp(
                     context = context,
@@ -475,6 +535,7 @@ fun UpdateAvailableDialog(
                     downloadedApk = file
                     when (val installRes = AppUpdateChecker.installDownloadedApk(context, file)) {
                         ApkInstallResult.Launched -> {
+                            hasSignatureMismatch = false
                             statusMessage = "Tải xong! Đang mở trình cập nhật Android."
                             isWarning = false
                         }
@@ -483,7 +544,13 @@ fun UpdateAvailableDialog(
                             statusMessage = "Đã tải xong! Hãy bật quyền 'Cài đặt ứng dụng không rõ nguồn gốc' cho Tally rồi quay lại — app sẽ tự mở cài đặt."
                             isWarning = true
                         }
+                        is ApkInstallResult.SignatureMismatch -> {
+                            hasSignatureMismatch = true
+                            statusMessage = "Bản mới khác chữ ký với bản đang cài (cũ: ${installRes.currentSha1.take(11)}… · mới: ${installRes.nextSha1.take(11)}…). Hãy gỡ bản cũ 1 lần rồi cài bản mới (dữ liệu tài khoản cloud vẫn giữ nguyên)."
+                            isWarning = true
+                        }
                         is ApkInstallResult.Error -> {
+                            hasSignatureMismatch = false
                             statusMessage = installRes.message
                             isWarning = true
                         }
@@ -516,13 +583,13 @@ fun UpdateAvailableDialog(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isDarkTheme) Color(0xFF264032) else Color(0xFFE6F3E7)),
+                            .background(palette.primarySoftBg),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.NewReleases,
                             contentDescription = null,
-                            tint = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                            tint = palette.primarySoftText,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -552,7 +619,7 @@ fun UpdateAvailableDialog(
                                 text = "${info.latestTag}$sizeLabel",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary
+                                color = palette.primarySoftText
                             )
                         }
                     }
@@ -585,7 +652,7 @@ fun UpdateAvailableDialog(
                             LinearProgressIndicator(
                                 progress = { progressPct / 100f },
                                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
-                                color = ForestPrimary
+                                color = palette.primary
                             )
                             Text(
                                 text = "Đang tải trong ứng dụng... $progressPct%",
@@ -596,7 +663,7 @@ fun UpdateAvailableDialog(
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
-                                color = ForestPrimary
+                                color = palette.primary
                             )
                             Text(
                                 text = "Đang tải bản cập nhật trong ứng dụng...",
@@ -637,7 +704,7 @@ fun UpdateAvailableDialog(
                         onClick = startInstallOrDownload,
                         enabled = !isDownloading,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ForestPrimary,
+                            containerColor = palette.primary,
                             contentColor = Color.White
                         ),
                         shape = RoundedCornerShape(14.dp),
@@ -652,6 +719,7 @@ fun UpdateAvailableDialog(
                         Text(
                             text = when {
                                 isDownloading -> "Đang tải..."
+                                hasSignatureMismatch -> "Gỡ bản cũ"
                                 downloadedApk != null -> "Cài đặt ngay"
                                 else -> "Cập nhật ngay"
                             },

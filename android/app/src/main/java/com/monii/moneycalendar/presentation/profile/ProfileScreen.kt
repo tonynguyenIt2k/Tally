@@ -53,7 +53,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     isDarkTheme: Boolean,
+    themeMode: AppThemeMode = if (isDarkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT,
     onToggleTheme: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit = { onToggleTheme() },
     onReplayTour: () -> Unit,
     onResetSeeded: () -> Unit,
     onSignOut: () -> Unit,
@@ -130,7 +132,8 @@ fun ProfileScreen(
         )
     }
 
-    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
+    val palette = currentMoniiPalette(themeMode)
+    val cardBorder = palette.cardBorder
 
     Column(
         modifier = Modifier
@@ -146,7 +149,7 @@ fun ProfileScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(ForestHeroStart, ForestDeep)))
+                .background(Brush.linearGradient(listOf(palette.heroStart, palette.heroDeep)))
                 .padding(16.dp)
         ) {
             Row(
@@ -157,14 +160,14 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Color(0xFFE9F3E9)),
+                        .background(if (themeMode.isPink) Color(0xFFFFEEF4) else Color(0xFFE9F3E9)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = state.userName.take(2).uppercase(),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = ForestDeep
+                        color = palette.heroDeep
                     )
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -172,14 +175,14 @@ fun ProfileScreen(
                     Text(
                         text = if (state.userEmail.isNotBlank()) state.userEmail else "Chế độ Offline (Dữ liệu mẫu)",
                         fontSize = 10.5.sp,
-                        color = Color(0xFFB8D2C0),
+                        color = palette.heroSubText.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "Hạn mức: ${formatVnd(state.settings.monthlyLimitVnd)} / tháng",
                         fontSize = 10.5.sp,
-                        color = Color(0xFFCDE0D2)
+                        color = palette.heroSubText
                     )
                 }
                 Box(
@@ -191,11 +194,71 @@ fun ProfileScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        imageVector = when (themeMode) {
+                            AppThemeMode.LIGHT -> Icons.Rounded.FavoriteBorder
+                            AppThemeMode.PINK -> Icons.Rounded.DarkMode
+                            AppThemeMode.DARK -> Icons.Rounded.LightMode
+                        },
                         contentDescription = "Đổi giao diện",
                         tint = Color.White,
                         modifier = Modifier.size(18.dp)
                     )
+                }
+            }
+        }
+
+        // Theme Mode Picker Card (Sáng / Hồng / Tối)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Giao diện màu sắc", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        Triple(AppThemeMode.LIGHT, Color(0xFF2E4C3B), Color(0xFFE7F1E8)),
+                        Triple(AppThemeMode.PINK, Color(0xFFC23B72), Color(0xFFFFDCE9)),
+                        Triple(AppThemeMode.DARK, Color(0xFF8ED19C), Color(0xFF1A2420))
+                    ).forEach { (mode, dotColor, chipBg) ->
+                        val selected = themeMode == mode
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) chipBg else palette.subtleBg)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) dotColor else cardBorder,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onSelectThemeMode(mode) }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = mode.labelVi,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (selected) {
+                                    if (mode == AppThemeMode.DARK) Color(0xFFE7F2EB) else dotColor
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -220,6 +283,17 @@ fun ProfileScreen(
                     value = limit,
                     onValueChange = { limit = it.filter { c -> c.isDigit() } },
                     label = { Text("Hạn mức chi tiêu tháng (VND)") },
+                    supportingText = {
+                        val parsed = limit.toLongOrNull()
+                        Text(
+                            text = if (parsed != null && parsed >= 100_000L) {
+                                "= ${formatVnd(parsed)} / tháng"
+                            } else {
+                                "Tối thiểu 100.000 ₫ (VD: 2000000 = 2 triệu)"
+                            },
+                            fontSize = 11.sp
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -245,21 +319,33 @@ fun ProfileScreen(
 
                 Button(
                     onClick = {
+                        val parsedLimit = limit.toLongOrNull() ?: state.settings.monthlyLimitVnd
+                        val parsedLow = low.toLongOrNull() ?: state.settings.lowThresholdVnd
+                        val parsedHigh = high.toLongOrNull() ?: state.settings.highThresholdVnd
                         viewModel.saveSettings(
                             name = name,
-                            limitVnd = limit.toLongOrNull() ?: state.settings.monthlyLimitVnd,
-                            lowVnd = low.toLongOrNull() ?: state.settings.lowThresholdVnd,
-                            highVnd = high.toLongOrNull() ?: state.settings.highThresholdVnd
+                            limitVnd = parsedLimit,
+                            lowVnd = parsedLow,
+                            highVnd = parsedHigh
                         )
                         savedFlash = true
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().height(46.dp)
                 ) {
                     Icon(if (savedFlash) Icons.Rounded.CheckCircle else Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(if (savedFlash) "Đã lưu cài đặt" else "Lưu thay đổi", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+
+                if (!state.statusMessage.isNullOrBlank()) {
+                    Text(
+                        text = state.statusMessage ?: "",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.primarySoftText
+                    )
                 }
             }
         }
@@ -287,7 +373,7 @@ fun ProfileScreen(
                             fontSize = 11.sp,
                             color = when {
                                 !notifAccessGranted -> if (isDarkTheme) AmberWarningDark else AmberWarning
-                                autoTrackEnabled -> if (isDarkTheme) Color(0xFF8ED19C) else ForestPrimary
+                                autoTrackEnabled -> palette.primarySoftText
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             fontWeight = FontWeight.SemiBold
@@ -320,14 +406,14 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDarkTheme) Color(0xFF1F2E26) else Color(0xFFF0F7F0))
+                            .background(palette.primarySoftBg)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = "Gần nhất: $autoLastSummary",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkTheme) Color(0xFFBDE3C4) else Color(0xFF284F37)
+                            color = palette.primarySoftText
                         )
                     }
                 }
@@ -339,7 +425,7 @@ fun ProfileScreen(
                                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.fillMaxWidth().height(44.dp)
                     ) {
@@ -403,14 +489,14 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE))
+                            .background(palette.primarySoftBg)
                             .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "WebP · Trên máy",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary
+                            color = palette.primarySoftText
                         )
                     }
                 }
@@ -438,8 +524,8 @@ fun ProfileScreen(
                     label = if (state.isOptimizingPhotos) "Đang nén WebP & dọn ảnh thừa..."
                     else "Nén WebP & dọn ảnh thừa",
                     icon = Icons.Rounded.CleaningServices,
-                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
-                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    bg = palette.primarySoftBg,
+                    fg = palette.primarySoftText,
                     onClick = { viewModel.optimizeAndCleanupPhotos() }
                 )
 
@@ -448,14 +534,14 @@ fun ProfileScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isDarkTheme) Color(0xFF1F2E26) else Color(0xFFF0F7F0))
+                            .background(palette.primarySoftBg)
                             .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = state.photoOptimizeSummary ?: "",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (isDarkTheme) Color(0xFFBDE3C4) else Color(0xFF284F37)
+                            color = palette.primarySoftText
                         )
                     }
                 }
@@ -506,14 +592,14 @@ fun ProfileScreen(
                     Box(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE))
+                            .background(palette.primarySoftBg)
                             .padding(horizontal = 9.dp, vertical = 3.dp)
                     ) {
                         Text(
                             text = "2 kiểu",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary
+                            color = palette.primarySoftText
                         )
                     }
                 }
@@ -528,8 +614,8 @@ fun ProfileScreen(
                 ProfileActionPill(
                     label = "Ghim widget Chi tiêu hôm nay (4×2)",
                     icon = Icons.Rounded.Widgets,
-                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
-                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    bg = palette.primarySoftBg,
+                    fg = palette.primarySoftText,
                     onClick = {
                         val ok = TallyWidgetUpdater.requestPinSummaryWidget(context)
                         widgetPinStatus = if (ok) {
@@ -543,8 +629,8 @@ fun ProfileScreen(
                 ProfileActionPill(
                     label = "Ghim widget Ghi nhanh gọn (2×2)",
                     icon = Icons.Rounded.AddBox,
-                    bg = if (isDarkTheme) Color(0xFF222D28) else Color(0xFFF3F7F3),
-                    fg = if (isDarkTheme) Color(0xFFD5E4DB) else Color(0xFF2B4337),
+                    bg = palette.subtleBg,
+                    fg = palette.headerTitle,
                     onClick = {
                         val ok = TallyWidgetUpdater.requestPinQuickWidget(context)
                         widgetPinStatus = if (ok) {
@@ -595,8 +681,8 @@ fun ProfileScreen(
                     label = if (checkingUpdate) "Đang kiểm tra bản cập nhật..."
                     else "Kiểm tra cập nhật (v${BuildConfig.VERSION_NAME})",
                     icon = Icons.Rounded.SystemUpdate,
-                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
-                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    bg = palette.primarySoftBg,
+                    fg = palette.primarySoftText,
                     onClick = {
                         if (!checkingUpdate) {
                             checkingUpdate = true
@@ -655,7 +741,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, if (isDarkTheme) Color(0xFF2E3F36) else Color(0xFFDCE5DC), RoundedCornerShape(14.dp))
+                        .border(1.dp, palette.headerBorder, RoundedCornerShape(14.dp))
                         .clickable(onClick = onSignOut)
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,

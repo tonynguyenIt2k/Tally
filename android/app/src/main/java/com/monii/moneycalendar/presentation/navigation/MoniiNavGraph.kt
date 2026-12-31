@@ -91,6 +91,7 @@ fun MoniiNavGraph(
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
     val isDark = session.isDarkTheme
+    val palette = currentMoniiPalette(session.themeMode)
 
     if (!session.hasCompletedOnboarding) {
         OnboardingScreen(onFinish = { sessionViewModel.finishOnboarding() })
@@ -265,7 +266,7 @@ fun MoniiNavGraph(
         }
     }
 
-    val headerBorder = if (isDark) HeaderBorderDark else HeaderBorderLight
+    val headerBorder = palette.headerBorder
 
     Box(
         modifier = Modifier
@@ -291,29 +292,33 @@ fun MoniiNavGraph(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Sun / Moon Theme button
+                    // Theme switcher button (Light -> Pink -> Dark)
                     Box(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(if (isDark) Color(0xFF1D2823) else Color.White)
+                            .background(palette.headerChipBg)
                             .border(1.dp, headerBorder, CircleShape)
-                            .clickable { sessionViewModel.toggleDarkTheme() },
+                            .clickable { sessionViewModel.cycleThemeMode() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                            contentDescription = "Chuyển giao diện sáng tối",
-                            tint = if (isDark) Color(0xFFE2EFE6) else Color(0xFF2B4337),
+                            imageVector = when (session.themeMode) {
+                                AppThemeMode.LIGHT -> Icons.Rounded.FavoriteBorder
+                                AppThemeMode.PINK -> Icons.Rounded.DarkMode
+                                AppThemeMode.DARK -> Icons.Rounded.LightMode
+                            },
+                            contentDescription = "Chuyển giao diện Sáng / Hồng / Tối",
+                            tint = palette.headerIconTint,
                             modifier = Modifier.size(17.dp)
                         )
                     }
 
-                    // Month switcher pill with sage circular arrows
+                    // Month switcher pill with themed circular arrows
                     Row(
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(if (isDark) Color(0xFF1D2823) else Color.White)
+                            .background(palette.headerChipBg)
                             .border(1.dp, headerBorder, CircleShape)
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -323,28 +328,28 @@ fun MoniiNavGraph(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(if (isDark) ArrowPillDark else ArrowPillLight)
+                                .background(palette.arrowPillBg)
                                 .clickable { sessionViewModel.shiftMonth(-1) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Tháng trước", tint = if (isDark) ArrowPillIconDark else ArrowPillIconLight, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.ChevronLeft, contentDescription = "Tháng trước", tint = palette.arrowPillFg, modifier = Modifier.size(16.dp))
                         }
                         Text(
                             text = formatMonthLabel(session.currentMonth),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isDark) Color(0xFFE5F2EA) else Color(0xFF243B2E),
+                            color = palette.headerTitle,
                             modifier = Modifier.padding(horizontal = 4.dp)
                         )
                         Box(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .background(if (isDark) ArrowPillDark else ArrowPillLight)
+                                .background(palette.arrowPillBg)
                                 .clickable { sessionViewModel.shiftMonth(1) },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Tháng sau", tint = if (isDark) ArrowPillIconDark else ArrowPillIconLight, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Tháng sau", tint = palette.arrowPillFg, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -384,7 +389,9 @@ fun MoniiNavGraph(
                     composable(MoniiRoute.Profile.route) {
                         ProfileScreen(
                             isDarkTheme = isDark,
-                            onToggleTheme = { sessionViewModel.toggleDarkTheme() },
+                            themeMode = session.themeMode,
+                            onToggleTheme = { sessionViewModel.cycleThemeMode() },
+                            onSelectThemeMode = { mode -> sessionViewModel.setThemeMode(mode) },
                             onReplayTour = {
                                 navigateToTab(TOUR_STEPS_LIST[0].route)
                                 sessionViewModel.replayTour()
@@ -415,8 +422,8 @@ fun MoniiNavGraph(
                         .size(48.dp)
                         .shadow(8.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Color(0xFF365443))
-                        .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                        .background(palette.fabBg)
+                        .border(3.dp, palette.fabBorder.copy(alpha = 0.85f), CircleShape)
                         .clickable { showLocketCam = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -428,8 +435,8 @@ fun MoniiNavGraph(
                         .size(48.dp)
                         .shadow(8.dp, CircleShape)
                         .clip(CircleShape)
-                        .background(Color(0xFF365443))
-                        .border(3.dp, if (isDark) SageBackgroundDark.copy(alpha = 0.85f) else SageBackgroundLight.copy(alpha = 0.85f), CircleShape)
+                        .background(palette.fabBg)
+                        .border(3.dp, palette.fabBorder.copy(alpha = 0.85f), CircleShape)
                         .clickable { showVoiceSheet = true },
                     contentAlignment = Alignment.Center
                 ) {
@@ -453,20 +460,20 @@ fun MoniiNavGraph(
                     .shadow(
                         elevation = if (isDark) 4.dp else 10.dp,
                         shape = CircleShape,
-                        ambientColor = ForestDeep.copy(alpha = 0.25f),
-                        spotColor = ForestDeep.copy(alpha = 0.25f)
+                        ambientColor = palette.heroDeep.copy(alpha = 0.25f),
+                        spotColor = palette.heroDeep.copy(alpha = 0.25f)
                     )
                     .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF19231F).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f))
-                    .border(1.dp, if (isDark) Color(0xFF2B3B33) else Color(0xFFE6EFE6), CircleShape)
+                    .background(palette.navBg.copy(alpha = 0.96f))
+                    .border(1.dp, palette.headerBorder, CircleShape)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MoniiRoute.bottomTabs.forEach { tab ->
                     val selected = currentDest?.hierarchy?.any { it.route == tab.route } == true
-                    val activeBg = if (isDark) ForestNavActiveDark else ForestNavActiveLight
-                    val activeFg = if (isDark) ForestNavActiveTextDark else ForestNavActiveTextLight
-                    val inactiveFg = if (isDark) Color(0xFF8CA296) else Color(0xFF66766E)
+                    val activeBg = palette.navActiveBg
+                    val activeFg = palette.navActiveFg
+                    val inactiveFg = palette.navInactiveFg
 
                     Column(
                         modifier = Modifier

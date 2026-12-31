@@ -84,12 +84,13 @@ fun StatsScreen(
             .background(MaterialTheme.colorScheme.background)
     ) {
         // 3-Segment Switcher: Danh mục | Lịch | Bản đồ
+        val palette = currentMoniiPalette()
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 6.dp)
                 .clip(CircleShape)
-                .background(if (isDarkTheme) Color(0xFF1D2823) else Color(0xFFE9EEF0))
+                .background(palette.emptyCellBg)
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {

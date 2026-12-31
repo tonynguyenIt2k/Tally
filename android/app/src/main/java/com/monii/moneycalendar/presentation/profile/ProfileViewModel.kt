@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.monii.moneycalendar.data.local.AppPreferences
 import com.monii.moneycalendar.data.local.SampleDataSeeder
 import com.monii.moneycalendar.data.local.TransactionDao
+import com.monii.moneycalendar.data.remote.TallyFirebase
 import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.util.PhotoStorageManager
@@ -149,16 +150,29 @@ class ProfileViewModel @Inject constructor(
 
     fun saveSettings(name: String, limitVnd: Long, lowVnd: Long, highVnd: Long) {
         viewModelScope.launch {
-            settingsRepository.updateSettings(
-                BudgetSettings(
-                    userName = name.trim().ifBlank { "Minh Anh" },
-                    monthlyLimitVnd = limitVnd.coerceAtLeast(100_000L),
-                    lowThresholdVnd = lowVnd.coerceAtLeast(10_000L),
-                    highThresholdVnd = highVnd.coerceAtLeast(lowVnd + 10_000L)
-                )
+            val safeLow = lowVnd.coerceAtLeast(10_000L)
+            val updated = BudgetSettings(
+                userName = name.trim().ifBlank { "Minh Anh" },
+                monthlyLimitVnd = limitVnd.coerceAtLeast(100_000L),
+                lowThresholdVnd = safeLow,
+                highThresholdVnd = highVnd.coerceAtLeast(safeLow + 10_000L)
             )
+            prefs.updateBudgetSettings(updated, markDirty = true)
             TallyWidgetUpdater.refreshAll(appContext)
-            messageFlow.value = "Đã lưu cấu hình ngân sách."
+            val uid = prefs.userState.value.firebaseUid
+            val synced = if (uid.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    TallyFirebase.updateRemoteProfileSettings(appContext, uid, updated).getOrDefault(false)
+                }
+            } else {
+                false
+            }
+            if (synced) {
+                prefs.markSettingsDirty(false)
+                messageFlow.value = "Đã lưu & đồng bộ cấu hình ngân sách."
+            } else {
+                messageFlow.value = "Đã lưu cấu hình ngân sách trên máy."
+            }
         }
     }
 

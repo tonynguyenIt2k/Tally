@@ -57,7 +57,8 @@ fun BillsScreen(
     var category by remember { mutableStateOf(TransactionCategory.HOUSING) }
     var recurring by remember { mutableStateOf(true) }
 
-    val cardBorder = if (isDarkTheme) CardBorderDark else CardBorderLight
+    val palette = currentMoniiPalette()
+    val cardBorder = palette.cardBorder
     val filteredBills = remember(state.bills, filter) {
         state.bills.filter {
             when (filter) {
@@ -82,7 +83,7 @@ fun BillsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(Brush.linearGradient(listOf(ForestHeroStart, ForestDeep)))
+                .background(Brush.linearGradient(listOf(palette.heroStart, palette.heroDeep)))
                 .padding(16.dp)
         ) {
             Row(
@@ -96,7 +97,7 @@ fun BillsScreen(
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp,
-                        color = Color(0xFFCFE3D5)
+                        color = palette.heroSubText
                     )
                     Text(
                         text = formatVnd(state.totalUnpaidVnd),
@@ -107,7 +108,7 @@ fun BillsScreen(
                     Text(
                         text = "Đã trả trong kỳ: ${formatVnd(state.totalPaidVnd)}",
                         fontSize = 11.sp,
-                        color = Color(0xFFBBD2C3)
+                        color = palette.heroSubText.copy(alpha = 0.88f)
                     )
                 }
 
@@ -120,8 +121,8 @@ fun BillsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = ForestDeep, modifier = Modifier.size(16.dp))
-                    Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = ForestDeep)
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.heroDeep, modifier = Modifier.size(16.dp))
+                    Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.heroDeep)
                 }
             }
         }
@@ -189,7 +190,7 @@ fun BillsScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (active) ForestPrimary else if (isDarkTheme) Color(0xFF23302A) else Color(0xFFEEF3EE))
+                                    .background(if (active) palette.primary else palette.subtleBg)
                                     .clickable { category = cat }
                                     .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
@@ -230,7 +231,7 @@ fun BillsScreen(
                                         showForm = false
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = ForestPrimary, contentColor = Color.White),
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("Lưu hóa đơn", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -246,7 +247,7 @@ fun BillsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (isDarkTheme) Color(0xFF1A2420) else Color(0xFFEBF1EB))
+                .background(palette.emptyCellBg)
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -265,8 +266,7 @@ fun BillsScreen(
                         text = itemFilter.label,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (active) (if (isDarkTheme) Color(0xFFE5F2EA) else Color(0xFF244032))
-                        else (if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF6A7D73))
+                        color = if (active) palette.headerTitle else palette.navInactiveFg
                     )
                 }
             }
@@ -303,8 +303,8 @@ fun BillsScreen(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (bill.isPaid) Color(0xFF2E6245)
-                                    else if (isDarkTheme) Color(0xFF24322B) else Color(0xFFF0F5F0)
+                                    if (bill.isPaid) palette.primary
+                                    else palette.subtleBg
                                 )
                                 .clickable { viewModel.togglePaid(bill, logAsTransaction = true) },
                             contentAlignment = Alignment.Center
