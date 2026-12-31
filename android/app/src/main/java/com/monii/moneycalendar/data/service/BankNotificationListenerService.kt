@@ -17,6 +17,7 @@ import com.monii.moneycalendar.util.BankNotificationParser
 import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -238,6 +239,7 @@ class BankNotificationListenerService : NotificationListenerService() {
                 if (upgradedTx != baseTx) {
                     entryPoint.transactionDao().upsert(upgradedTx.toEntity(synced = false))
                 }
+                TallyWidgetUpdater.refreshAll(applicationContext)
 
                 val uid = entryPoint.appPreferences().userState.value.firebaseUid
                 if (uid.isNotBlank()) {

@@ -12,6 +12,7 @@ import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.PhotoStorageStats
 import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.SmartMemoryStats
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -156,6 +157,7 @@ class ProfileViewModel @Inject constructor(
                     highThresholdVnd = highVnd.coerceAtLeast(lowVnd + 10_000L)
                 )
             )
+            TallyWidgetUpdater.refreshAll(appContext)
             messageFlow.value = "Đã lưu cấu hình ngân sách."
         }
     }
@@ -164,6 +166,7 @@ class ProfileViewModel @Inject constructor(
         viewModelScope.launch {
             seeder.seedForce()
             refreshStorageAndMemory()
+            TallyWidgetUpdater.refreshAll(appContext)
             messageFlow.value = "Đã nạp dữ liệu mẫu tháng 12/2026."
         }
     }
@@ -175,6 +178,7 @@ class ProfileViewModel @Inject constructor(
                 PhotoStorageManager.optimizeAndCleanup(appContext, emptySet()) { _, _ -> }
             }
             refreshStorageAndMemory()
+            TallyWidgetUpdater.refreshAll(appContext)
             messageFlow.value = "Đã xóa toàn bộ giao dịch và hóa đơn."
         }
     }

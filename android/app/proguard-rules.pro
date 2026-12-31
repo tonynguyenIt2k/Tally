@@ -8,6 +8,7 @@
 -keep class com.monii.moneycalendar.domain.model.** { *; }
 -keep class com.monii.moneycalendar.presentation.navigation.MoniiRoute { *; }
 -keep class com.monii.moneycalendar.util.** { *; }
+-keep class com.monii.moneycalendar.widget.** { *; }
 
 # Hilt & Dagger generated classes
 -keep class * extends dagger.hilt.android.internal.managers.ViewComponentManager$FragmentContextWrapper { *; }

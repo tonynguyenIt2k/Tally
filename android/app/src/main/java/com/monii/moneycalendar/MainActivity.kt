@@ -32,18 +32,22 @@ import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.theme.ForestPrimary
 import com.monii.moneycalendar.presentation.theme.MoniiTheme
 import com.monii.moneycalendar.util.CrashGuard
+import com.monii.moneycalendar.widget.TallyWidgetConstants
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.AndroidEntryPoint
 import java.time.LocalDate
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private var pendingOpenDate by mutableStateOf<LocalDate?>(null)
+    private var pendingWidgetAction by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runCatching { enableEdgeToEdge() }
 
         pendingOpenDate = extractOpenDate(intent)
+        pendingWidgetAction = extractWidgetAction(intent)
         val initialCrash = CrashGuard.getLastCrash(this)
 
         setContent {
@@ -82,17 +86,25 @@ class MainActivity : ComponentActivity() {
                         session = session,
                         sessionViewModel = sessionViewModel,
                         initialOpenDate = pendingOpenDate,
-                        onConsumedOpenDate = { pendingOpenDate = null }
+                        onConsumedOpenDate = { pendingOpenDate = null },
+                        initialWidgetAction = pendingWidgetAction,
+                        onConsumedWidgetAction = { pendingWidgetAction = null }
                     )
                 }
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        TallyWidgetUpdater.refreshAll(this)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractOpenDate(intent)?.let { pendingOpenDate = it }
+        extractWidgetAction(intent)?.let { pendingWidgetAction = it }
     }
 
     private fun extractOpenDate(intent: Intent?): LocalDate? {
@@ -101,6 +113,12 @@ class MainActivity : ComponentActivity() {
             ?.takeIf { it.isNotBlank() }
             ?: return null
         return runCatching { LocalDate.parse(raw) }.getOrNull()
+    }
+
+    private fun extractWidgetAction(intent: Intent?): String? {
+        return intent?.getStringExtra(TallyWidgetConstants.EXTRA_WIDGET_ACTION)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
     }
 }
 

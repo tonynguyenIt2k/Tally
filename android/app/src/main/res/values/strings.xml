@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tally</string>
+    <string name="widget_summary_label">Tally · Chi tiêu hôm nay</string>
+    <string name="widget_summary_desc">Xem chi tiêu hôm nay, ngân sách tháng còn lại và ghi nhanh bằng tay, camera hoặc giọng nói.</string>
+    <string name="widget_quick_label">Tally · Ghi nhanh</string>
+    <string name="widget_quick_desc">Widget gọn 2×2 hiển thị chi tiêu hôm nay kèm nút thêm nhanh, chụp hóa đơn và ghi giọng nói.</string>
+</resources>

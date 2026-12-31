@@ -55,6 +55,8 @@ import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatMonthLabel
+import com.monii.moneycalendar.widget.TallyWidgetConstants
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -83,6 +85,8 @@ fun MoniiNavGraph(
     sessionViewModel: SessionViewModel,
     initialOpenDate: LocalDate? = null,
     onConsumedOpenDate: () -> Unit = {},
+    initialWidgetAction: String? = null,
+    onConsumedWidgetAction: () -> Unit = {},
     calendarViewModel: CalendarViewModel = hiltViewModel(),
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
@@ -151,6 +155,7 @@ fun MoniiNavGraph(
         calendarViewModel.addTransaction(tx)
         sessionViewModel.pushTransactionToCloud(tx)
         sessionViewModel.selectDate(tx.date)
+        TallyWidgetUpdater.refreshAll(context)
         scope.launch(Dispatchers.IO) {
             val (meta, resolved) = TransactionLocationStore.captureAndResolve(context, tx.id)
             val learned = if (tx.type == TransactionType.EXPENSE && tx.category == TransactionCategory.OTHER) {
@@ -211,6 +216,7 @@ fun MoniiNavGraph(
         calendarViewModel.deleteTransaction(id)
         sessionViewModel.deleteTransactionFromCloud(id)
         TransactionLocationStore.deleteMeta(context, id)
+        TallyWidgetUpdater.refreshAll(context)
         if (!oldPhotoUri.isNullOrBlank()) {
             scope.launch(Dispatchers.IO) {
                 PhotoStorageManager.deleteIfManagedPhoto(context, oldPhotoUri)
@@ -241,6 +247,21 @@ fun MoniiNavGraph(
             navigateToTab(MoniiRoute.Calendar.route)
             detailDate = initialOpenDate
             onConsumedOpenDate()
+        }
+    }
+
+    LaunchedEffect(initialWidgetAction) {
+        if (initialWidgetAction != null) {
+            val today = LocalDate.now()
+            sessionViewModel.selectDate(today)
+            navigateToTab(MoniiRoute.Calendar.route)
+            when (initialWidgetAction) {
+                TallyWidgetConstants.ACTION_ADD_TX -> addSheetState = Triple(today, false, null)
+                TallyWidgetConstants.ACTION_OPEN_CAM -> showLocketCam = true
+                TallyWidgetConstants.ACTION_OPEN_VOICE -> showVoiceSheet = true
+                TallyWidgetConstants.ACTION_OPEN_TODAY -> detailDate = today
+            }
+            onConsumedWidgetAction()
         }
     }
 
@@ -502,6 +523,7 @@ fun MoniiNavGraph(
                     calendarViewModel.addTransaction(updated)
                     sessionViewModel.pushTransactionToCloud(updated)
                     sessionViewModel.selectDate(updated.date)
+                    TallyWidgetUpdater.refreshAll(context)
                     editingTx = null
 
                     scope.launch(Dispatchers.IO) {

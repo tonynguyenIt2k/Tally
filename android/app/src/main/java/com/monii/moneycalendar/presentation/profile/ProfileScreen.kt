@@ -46,6 +46,7 @@ import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -90,6 +91,7 @@ fun ProfileScreen(
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateStatusText by remember { mutableStateOf<String?>(null) }
     var foundUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var widgetPinStatus by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -484,6 +486,83 @@ fun ProfileScreen(
                             Text("Đặt lại", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+            }
+        }
+
+        // Home Screen Widgets Card
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Widget màn hình chính", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = "2 kiểu",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Theo dõi chi tiêu hôm nay, tiến độ hạn mức tháng và mở nhanh Ghi chi / Chụp hóa đơn / Giọng nói ngay ngoài màn hình chính.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                ProfileActionPill(
+                    label = "Ghim widget Chi tiêu hôm nay (4×2)",
+                    icon = Icons.Rounded.Widgets,
+                    bg = if (isDarkTheme) Color(0xFF1F3026) else Color(0xFFEEF6EE),
+                    fg = if (isDarkTheme) Color(0xFF9EE0AC) else ForestPrimary,
+                    onClick = {
+                        val ok = TallyWidgetUpdater.requestPinSummaryWidget(context)
+                        widgetPinStatus = if (ok) {
+                            "Xác nhận thêm widget 4×2 trên màn hình chính."
+                        } else {
+                            "Màn hình chính chưa hỗ trợ ghim tự động — hãy nhấn giữ nền trống > Widget > Tally."
+                        }
+                    }
+                )
+
+                ProfileActionPill(
+                    label = "Ghim widget Ghi nhanh gọn (2×2)",
+                    icon = Icons.Rounded.AddBox,
+                    bg = if (isDarkTheme) Color(0xFF222D28) else Color(0xFFF3F7F3),
+                    fg = if (isDarkTheme) Color(0xFFD5E4DB) else Color(0xFF2B4337),
+                    onClick = {
+                        val ok = TallyWidgetUpdater.requestPinQuickWidget(context)
+                        widgetPinStatus = if (ok) {
+                            "Xác nhận thêm widget 2×2 trên màn hình chính."
+                        } else {
+                            "Màn hình chính chưa hỗ trợ ghim tự động — hãy nhấn giữ nền trống > Widget > Tally."
+                        }
+                    }
+                )
+
+                if (!widgetPinStatus.isNullOrBlank()) {
+                    Text(
+                        text = widgetPinStatus ?: "",
+                        fontSize = 11.sp,
+                        lineHeight = 15.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                 }
             }
         }

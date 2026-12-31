@@ -16,6 +16,7 @@ import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.util.PhotoStorageManager
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -367,6 +368,7 @@ class SessionViewModel @Inject constructor(
                 }
             }
             prefs.logout()
+            TallyWidgetUpdater.refreshAll(appContext)
         }
     }
 

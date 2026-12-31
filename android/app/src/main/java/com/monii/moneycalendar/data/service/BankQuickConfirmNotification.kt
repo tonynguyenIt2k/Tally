@@ -22,6 +22,7 @@ import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.EntryPointAccessors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -221,6 +222,7 @@ class BankQuickConfirmReceiver : BroadcastReceiver() {
                     category = chosenCategory
                 )
                 entryPoint.transactionDao().upsert(updatedTx.toEntity(synced = false))
+                TallyWidgetUpdater.refreshAll(appContext)
 
                 val uid = entryPoint.appPreferences().userState.value.firebaseUid
                 if (uid.isNotBlank()) {

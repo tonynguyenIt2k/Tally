@@ -11,6 +11,9 @@ interface TransactionDao {
     @Query("SELECT * FROM transactions WHERE dateIso LIKE :monthPrefix || '%' ORDER BY dateIso DESC, id DESC")
     fun observeByMonth(monthPrefix: String): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions WHERE dateIso LIKE :monthPrefix || '%'")
+    suspend fun getByMonth(monthPrefix: String): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE id = :id LIMIT 1")
     suspend fun findById(id: String): TransactionEntity?
 

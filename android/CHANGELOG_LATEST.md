@@ -1,5 +1,5 @@
-- Tối ưu lưu ảnh hóa đơn & bữa ăn bằng định dạng WebP 720px (~45 KB/ảnh), giữ độ sắc nét nhưng giảm mạnh dung lượng bộ nhớ.
-- Tự động dọn file ảnh thừa khi bạn xóa hoặc thay ảnh giao dịch, kèm mục Nén WebP & dọn ảnh thừa trong tab Cá nhân.
-- Nâng cấp xác định địa chỉ chi tiết (số nhà, tên đường, phường/xã) và tên quán từ GPS + bản đồ mở miễn phí khi nhận thông báo chuyển khoản.
-- Thêm bộ nhớ tự học trên máy theo người nhận & địa điểm (~45m) giúp lần chuyển khoản sau tự phân loại chính xác hơn.
-- Bổ sung thông báo xác nhận nhanh 1 chạm ngay trên thanh thông báo cho các giao dịch chuyển khoản chưa rõ mục đích chi.
+- Thêm 2 widget màn hình chính: Chi tiêu hôm nay (4×2) kèm tiến độ hạn mức tháng và Ghi nhanh gọn (2×2).
+- Chạm nút Ghi chi, Chụp hoặc Nói ngay trên widget để mở thẳng màn hình tương ứng trong Tally.
+- Tự động làm mới số liệu widget khi thêm/sửa/xóa giao dịch, nhận biến động ngân hàng hoặc đổi hạn mức tháng.
+- Bổ sung mục ghim nhanh Widget màn hình chính ngay trong tab Cá nhân.
+- Tăng cường xác minh chữ ký APK (v1 + v2 và apksigner) trong quy trình phát hành để giảm lỗi cài đặt.
