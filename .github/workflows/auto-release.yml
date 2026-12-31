@@ -231,6 +231,26 @@ jobs:
             exit 1
           fi
           cp "$OUT" "$DEST"
+          BUILD_TOOLS_DIR="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1 || true)"
+          APKSIGNER="${BUILD_TOOLS_DIR:+$BUILD_TOOLS_DIR/apksigner}"
+          AAPT2="${BUILD_TOOLS_DIR:+$BUILD_TOOLS_DIR/aapt2}"
+          VERIFY_STATUS="skipped"
+          if [ -n "$APKSIGNER" ] && [ -x "$APKSIGNER" ]; then
+            if ! "$APKSIGNER" verify --verbose --print-certs "$DEST" 2>&1 | tee /tmp/apk-verify.log; then
+              {
+                echo "### APK Signature Verification Failed"
+                echo '```text'
+                cat /tmp/apk-verify.log
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            VERIFY_STATUS="passed"
+          fi
+          BADGING_LINE=""
+          if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+            BADGING_LINE="$("$AAPT2" dump badging "$DEST" 2>/dev/null | head -n 1 || true)"
+          fi
           CERT_INFO="$(keytool -list -v -keystore "app/${KEYSTORE_PATH}" -alias "$KEY_ALIAS" -storepass "$KEYSTORE_PASSWORD" 2>/dev/null || true)"
           SHA1="$(echo "$CERT_INFO" | awk -F'SHA1: ' '/SHA1:/{print $2; exit}' | tr -d ' \r\n' || true)"
           SHA256="$(echo "$CERT_INFO" | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ' \r\n' || true)"
@@ -249,6 +269,8 @@ jobs:
           {
             echo "### Release APK Signing Fingerprint"
             echo "- **Mode**: ${SIGNING_NOTE}"
+            echo "- **apksigner verify**: \`${VERIFY_STATUS}\`"
+            [ -n "$BADGING_LINE" ] && echo "- **Manifest**: \`${BADGING_LINE}\`"
             echo "- **SHA-1**: \`${SHA1:-unavailable}\`"
             echo "- **SHA-256**: \`${SHA256:-unavailable}\`"
           } >> "$GITHUB_STEP_SUMMARY"

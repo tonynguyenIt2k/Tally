@@ -442,7 +442,7 @@ fun UpdateAvailableDialog(
         if (existingFile != null && existingFile.exists()) {
             when (val res = AppUpdateChecker.installDownloadedApk(context, existingFile)) {
                 ApkInstallResult.Launched -> {
-                    statusMessage = "Đang mở trình cài đặt. Nếu máy báo xung đột gói (khác chữ ký bản cũ), hãy gỡ bản cũ rồi cài lại."
+                    statusMessage = "Đang mở trình cài đặt. Nếu máy báo gói không hợp lệ / xung đột (khác chữ ký bản cũ), hãy gỡ bản cũ rồi cài lại."
                     isWarning = false
                 }
                 ApkInstallResult.NeedsInstallPermission -> {
