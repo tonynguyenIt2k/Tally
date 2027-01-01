@@ -161,6 +161,7 @@ fun VipAndPromoCard(
     var selectedPlan by remember { mutableStateOf(SubscriptionTier.VIP_LIFETIME) }
     var copiedKey by remember { mutableStateOf<String?>(null) }
     var showQrScanner by remember { mutableStateOf(false) }
+    var pendingScannedCode by remember { mutableStateOf<String?>(null) }
 
     if (showQrScanner) {
         PromoQrScannerDialog(
@@ -169,11 +170,23 @@ fun VipAndPromoCard(
             onCodeDetected = { scannedCode ->
                 showQrScanner = false
                 promoInput = scannedCode
-                if (isCloudVerified) {
-                    onRedeemCode(scannedCode)
-                    promoInput = ""
-                }
+                pendingScannedCode = scannedCode
             }
+        )
+    }
+
+    pendingScannedCode?.let { targetCode ->
+        PromoRedeemDialog(
+            code = targetCode,
+            isCloudVerified = isCloudVerified,
+            isBusy = isBusy,
+            successMessage = statusMessage,
+            errorMessage = errorMessage,
+            onConfirmRedeem = {
+                onRedeemCode(targetCode)
+                promoInput = ""
+            },
+            onDismiss = { pendingScannedCode = null }
         )
     }
 
@@ -995,7 +1008,7 @@ fun AdminPromoManagerCard(
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Text(
-                                                text = "QR",
+                                                text = tr("Thẻ quà", "Gift card"),
                                                 fontSize = 10.5.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 color = palette.primarySoftText,

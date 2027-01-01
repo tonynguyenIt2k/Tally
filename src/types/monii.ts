@@ -47,7 +47,7 @@ export interface BudgetSettings {
 }
 
 export type BalanceMode = 'AVAILABLE' | 'REMAINING_BUDGET' | 'NET_SAVING';
-export type MoniiTab = 'CALENDAR' | 'BILLS' | 'STATS' | 'PROFILE';
+export type MoniiTab = 'CALENDAR' | 'BILLS' | 'STATS' | 'ADMIN' | 'PROFILE';
 
 export interface CategoryMeta {
   id: TransactionCategory;

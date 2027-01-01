@@ -57,6 +57,7 @@ data class SessionUiState(
     val accountLockReason: String? = null,
     val accountIsPermanentLock: Boolean = false,
     val accountLockedUntilMs: Long = 0L,
+    val isAdmin: Boolean = false,
     val appLanguage: AppLanguage = AppLanguage.VI
 )
 
@@ -146,6 +147,7 @@ class SessionViewModel @Inject constructor(
             accountLockReason = user.subscription.lockReason,
             accountIsPermanentLock = user.subscription.isPermanentLock,
             accountLockedUntilMs = user.subscription.lockedUntilMs,
+            isAdmin = user.isAdmin,
             appLanguage = user.appLanguage
         )
     }.stateIn(
@@ -167,6 +169,7 @@ class SessionViewModel @Inject constructor(
             accountLockReason = prefs.userState.value.subscription.lockReason,
             accountIsPermanentLock = prefs.userState.value.subscription.isPermanentLock,
             accountLockedUntilMs = prefs.userState.value.subscription.lockedUntilMs,
+            isAdmin = prefs.userState.value.isAdmin,
             appLanguage = prefs.userState.value.appLanguage
         )
     )

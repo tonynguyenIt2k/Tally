@@ -76,7 +76,10 @@ export function extractPromoCodeFromQr(raw: string): string | null {
   if (/^https?:\/\//i.test(trimmed)) {
     try {
       const url = new URL(trimmed);
-      const param = url.searchParams.get('promo') || url.searchParams.get('code');
+      const param =
+        url.searchParams.get('promo') ||
+        url.searchParams.get('code') ||
+        url.searchParams.get('redeem');
       if (param) {
         const code = normalizePromoCode(param);
         if (isValidPromoCodeFormat(code)) return code;

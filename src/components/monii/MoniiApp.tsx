@@ -20,6 +20,7 @@ import {
   Moon,
   PieChart,
   RefreshCw,
+  ShieldCheck,
   Sun,
   User,
 } from 'lucide-react';
@@ -69,6 +70,7 @@ import {
   deleteAdminPromoCode,
   ensureSubscription,
   evaluateEntitlement,
+  extractPromoCodeFromQr,
   fetchBillingConfig,
   getGuestTrialSubscription,
   isSubscriptionCurrentlyLocked,
@@ -85,6 +87,8 @@ import { CalendarView } from './CalendarView';
 import { BillsView } from './BillsView';
 import { StatsView } from './StatsView';
 import { ProfileView } from './ProfileView';
+import { AdminConsoleSection } from './VipSection';
+import { PromoRedeemModal } from './PromoRedeemModal';
 import {
   AddTransactionSheet,
   DayDetailSheet,
@@ -160,6 +164,14 @@ export function MoniiApp() {
   const [adminOrders, setAdminOrders] = useState<PaymentOrderInfo[]>([]);
   const [adminOrdersLoading, setAdminOrdersLoading] = useState(false);
   const [checkingLock, setCheckingLock] = useState(false);
+  const [pendingDeepLinkCode, setPendingDeepLinkCode] = useState<string | null>(() => {
+    try {
+      const code = extractPromoCodeFromQr(window.location.href);
+      return code;
+    } catch {
+      return null;
+    }
+  });
 
   const pendingPrefsRef = useRef<{ userName: string; monthlyLimit: number } | null>(null);
   const loadedUidRef = useRef<string | null>(null);
@@ -613,6 +625,25 @@ export function MoniiApp() {
     setTab('CALENDAR');
   };
 
+  useEffect(() => {
+    if (tab === 'ADMIN' && !isAdmin) {
+      setTab('CALENDAR');
+    }
+  }, [tab, isAdmin]);
+
+  const dismissDeepLinkCode = useCallback(() => {
+    setPendingDeepLinkCode(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('promo');
+      url.searchParams.delete('code');
+      url.searchParams.delete('redeem');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const navItems: Array<{
     id: MoniiTab;
     label: string;
@@ -621,6 +652,7 @@ export function MoniiApp() {
     { id: 'CALENDAR', label: tr('Lịch', 'Calendar'), icon: Calendar },
     { id: 'BILLS', label: tr('Hóa đơn', 'Bills'), icon: FileText },
     { id: 'STATS', label: tr('Thống kê', 'Stats'), icon: PieChart },
+    ...(isAdmin ? [{ id: 'ADMIN' as MoniiTab, label: tr('Quản lý', 'Admin'), icon: ShieldCheck }] : []),
     { id: 'PROFILE', label: tr('Cá nhân', 'Profile'), icon: User },
   ];
 
@@ -1079,12 +1111,154 @@ export function MoniiApp() {
                       onSignOut={() => void handleSignOut()}
                     />
                   )}
+                  {tab === 'ADMIN' && isAdmin && (
+                    <AdminConsoleSection
+                      currentAdminUid={fbUser?.uid || ''}
+                      billingConfig={billingConfig}
+                      adminOrders={adminOrders}
+                      adminOrdersLoading={adminOrdersLoading}
+                      adminPromoCodes={adminPromoCodes}
+                      adminUsers={adminUsers}
+                      adminUsersLoading={adminUsersLoading}
+                      onSaveBillingConfig={async (cfg) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấu hình ngân hàng.');
+                        }
+                        const saved = await saveBillingConfig(fbUser.uid, cfg);
+                        setBillingConfig(saved);
+                        showToast('Đã lưu thông tin ngân hàng nhận chuyển khoản.');
+                      }}
+                      onRefreshAdminOrders={async () => {
+                        if (!fbUser || !isAdmin) return;
+                        setAdminOrdersLoading(true);
+                        try {
+                          setAdminOrders(await listAllPaymentOrders());
+                        } finally {
+                          setAdminOrdersLoading(false);
+                        }
+                      }}
+                      onApproveOrder={async (order) => {
+                        if (!fbUser || !isAdmin) return;
+                        const updatedSub = await adminApprovePaymentOrder(
+                          fbUser.uid,
+                          order,
+                          'Duyệt thủ công bởi quản lý'
+                        );
+                        setAdminOrders((prev) =>
+                          prev.map((o) =>
+                            o.orderId === order.orderId
+                              ? { ...o, status: 'PAID', approvedBy: fbUser.uid }
+                              : o
+                          )
+                        );
+                        setAdminUsers((prev) =>
+                          prev.map((u) =>
+                            u.uid === order.uid ? { ...u, subscription: updatedSub } : u
+                          )
+                        );
+                        if (order.uid === fbUser.uid) {
+                          setSubscription(updatedSub);
+                          setMyOrders((prev) =>
+                            prev.map((o) =>
+                              o.orderId === order.orderId ? { ...o, status: 'PAID' } : o
+                            )
+                          );
+                        }
+                        showToast(`Đã duyệt đơn ${order.transferCode} & kích hoạt VIP.`);
+                      }}
+                      onRejectOrder={async (orderId, reason) => {
+                        if (!fbUser || !isAdmin) return;
+                        await adminRejectPaymentOrder(fbUser.uid, orderId, reason);
+                        setAdminOrders((prev) =>
+                          prev.map((o) =>
+                            o.orderId === orderId ? { ...o, status: 'REJECTED' } : o
+                          )
+                        );
+                        showToast('Đã từ chối đơn chuyển khoản.');
+                      }}
+                      onRefreshAdminUsers={async () => {
+                        if (!fbUser || !isAdmin) return;
+                        setAdminUsersLoading(true);
+                        try {
+                          setAdminUsers(await listAdminManagedUsers());
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : 'Không tải được danh sách người dùng.');
+                        } finally {
+                          setAdminUsersLoading(false);
+                        }
+                      }}
+                      onSetUserLock={async (targetUid, existingSub, isLocked, reason) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được khóa/mở khóa.');
+                        }
+                        if (targetUid === fbUser.uid && isLocked) {
+                          throw new Error('Không thể tự khóa tài khoản quản lý của chính bạn.');
+                        }
+                        const updated = await adminSetUserLock(targetUid, existingSub, isLocked, reason);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        showToast(isLocked ? 'Đã khóa tài khoản.' : 'Đã mở khóa tài khoản.');
+                      }}
+                      onGrantUserVip={async (targetUid, existingSub, durationDays) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp VIP.');
+                        }
+                        const updated = await adminGrantUserVip(targetUid, existingSub, durationDays);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast(`Đã cấp +${durationDays} ngày VIP.`);
+                      }}
+                      onGrantUserLifetime={async (targetUid, existingSub) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp VIP Vĩnh viễn.');
+                        }
+                        const updated = await adminGrantUserLifetime(targetUid, existingSub);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast('Đã cấp VIP Vĩnh viễn.');
+                      }}
+                      onRevokeUserVip={async (targetUid, existingSub) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được thay đổi gói.');
+                        }
+                        const updated = await adminRevokeUserVip(targetUid, existingSub);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast('Đã hạ về gói Miễn phí.');
+                      }}
+                      onCreatePromoCode={async (input) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp mã.');
+                        }
+                        await createAdminPromoCode(fbUser.uid, input);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                        showToast('Đã cấp mã khuyến mại VIP mới.');
+                      }}
+                      onTogglePromoActive={async (code, active) => {
+                        if (!fbUser || !isAdmin) return;
+                        await toggleAdminPromoActive(code, active);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                      }}
+                      onDeletePromoCode={async (code) => {
+                        if (!fbUser || !isAdmin) return;
+                        await deleteAdminPromoCode(code);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                      }}
+                    />
+                  )}
                 </>
               )}
             </main>
 
             {/* Floating Dual Quick-Add Buttons (Camera & Mic) */}
-            {tab !== 'PROFILE' && (
+            {tab !== 'PROFILE' && tab !== 'ADMIN' && (
             <div className="absolute right-3.5 bottom-[84px] z-30 flex flex-col gap-2.5">
               <button
                 type="button"
@@ -1111,7 +1285,9 @@ export function MoniiApp() {
             {/* Floating Pill Bottom Navigation Bar */}
             <nav
               aria-label={tr('Điều hướng chính', 'Main navigation')}
-              className="absolute bottom-3 left-3 right-3 z-30 h-[62px] rounded-full bg-white/92 dark:bg-[#19231F]/92 backdrop-blur-md border border-[#E6EFE6] dark:border-[#2B3B33] shadow-[0_14px_30px_-10px_rgba(24,42,33,0.22)] px-2 grid grid-cols-4 items-center"
+              className={`absolute bottom-3 left-3 right-3 z-30 h-[62px] rounded-full bg-white/92 dark:bg-[#19231F]/92 backdrop-blur-md border border-[#E6EFE6] dark:border-[#2B3B33] shadow-[0_14px_30px_-10px_rgba(24,42,33,0.22)] px-1.5 grid ${
+                isAdmin ? 'grid-cols-5' : 'grid-cols-4'
+              } items-center`}
             >
               {navItems.map((item) => {
                 const Icon = item.icon;
@@ -1128,7 +1304,7 @@ export function MoniiApp() {
                     }`}
                   >
                     <Icon className="w-[18px] h-[18px]" />
-                    <span className="text-[10.5px] font-bold leading-none whitespace-nowrap">
+                    <span className={`${isAdmin ? 'text-[9.5px]' : 'text-[10.5px]'} font-bold leading-none whitespace-nowrap`}>
                       {item.label}
                     </span>
                   </button>
@@ -1189,6 +1365,32 @@ export function MoniiApp() {
                 onPrev={() => handleTourStepChange(tourStep - 1)}
                 onNext={() => handleTourStepChange(tourStep + 1)}
                 onClose={handleCloseTour}
+              />
+            )}
+
+            {pendingDeepLinkCode && (
+              <PromoRedeemModal
+                code={pendingDeepLinkCode}
+                isSignedIn={Boolean(fbUser)}
+                isCloudVerified={isCloudVerified}
+                onRedeem={async (c) => {
+                  if (!fbUser) {
+                    throw new Error(tr('Vui lòng đăng nhập để quy đổi mã.', 'Please sign in to redeem this code.'));
+                  }
+                  const res = await redeemPromoCode(fbUser, c);
+                  setSubscription(res.subscription);
+                  if (isAdmin) {
+                    const [codes, users] = await Promise.all([
+                      listAdminPromoCodes(fbUser.uid),
+                      listAdminManagedUsers(),
+                    ]);
+                    setAdminPromoCodes(codes);
+                    setAdminUsers(users);
+                  }
+                  showToast(res.message);
+                  return res.message;
+                }}
+                onClose={dismissDeepLinkCode}
               />
             )}
           </>

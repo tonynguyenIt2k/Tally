@@ -42,7 +42,10 @@ import com.monii.moneycalendar.presentation.onboarding.GuidedTourOverlay
 import com.monii.moneycalendar.presentation.onboarding.LoginScreen
 import com.monii.moneycalendar.presentation.onboarding.OnboardingScreen
 import com.monii.moneycalendar.presentation.onboarding.TOUR_STEPS_LIST
+import com.monii.moneycalendar.data.remote.TallyFirebase
+import com.monii.moneycalendar.presentation.profile.AdminConsoleScreen
 import com.monii.moneycalendar.presentation.profile.ProfileScreen
+import com.monii.moneycalendar.presentation.profile.PromoRedeemDialog
 import com.monii.moneycalendar.presentation.session.SessionUiState
 import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.stats.StatsScreen
@@ -80,13 +83,18 @@ enum class MoniiRoute(val route: String, val labelVi: String, val labelEn: Strin
     Calendar("calendar", "Lịch", "Calendar", Icons.Rounded.DateRange),
     Bills("bills", "Hóa đơn", "Bills", Icons.Rounded.Description),
     Stats("stats", "Thống kê", "Stats", Icons.Rounded.PieChart),
+    Admin("admin", "Quản lý", "Admin", Icons.Rounded.AdminPanelSettings),
     Profile("profile", "Cá nhân", "Profile", Icons.Rounded.Person);
 
     fun label(lang: AppLanguage): String = if (lang.isEn) labelEn else labelVi
 
     companion object {
         val bottomTabs: List<MoniiRoute>
-            get() = entries
+            get() = listOf(Calendar, Bills, Stats, Profile)
+
+        fun bottomTabsFor(isAdmin: Boolean): List<MoniiRoute> =
+            if (isAdmin) listOf(Calendar, Bills, Stats, Admin, Profile)
+            else listOf(Calendar, Bills, Stats, Profile)
     }
 }
 
@@ -104,6 +112,8 @@ fun MoniiNavGraph(
     onConsumedOpenDate: () -> Unit = {},
     initialWidgetAction: String? = null,
     onConsumedWidgetAction: () -> Unit = {},
+    initialRedeemCode: String? = null,
+    onConsumedRedeemCode: () -> Unit = {},
     calendarViewModel: CalendarViewModel = hiltViewModel(),
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
@@ -282,6 +292,19 @@ fun MoniiNavGraph(
     var showVoiceSheet by remember { mutableStateOf(false) }
     var showGallerySheet by remember { mutableStateOf(false) }
     var pendingUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var deepLinkRedeemCode by remember { mutableStateOf<String?>(null) }
+    var deepLinkBusy by remember { mutableStateOf(false) }
+    var deepLinkSuccess by remember { mutableStateOf<String?>(null) }
+    var deepLinkError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(initialRedeemCode) {
+        if (!initialRedeemCode.isNullOrBlank()) {
+            deepLinkRedeemCode = initialRedeemCode
+            deepLinkSuccess = null
+            deepLinkError = null
+            onConsumedRedeemCode()
+        }
+    }
 
     val saveWithLocationEnrichment: (Transaction) -> Unit = { tx ->
         calendarViewModel.addTransaction(tx)
@@ -519,6 +542,15 @@ fun MoniiNavGraph(
                             onDeleteTransaction = deleteTxCompletely
                         )
                     }
+                    composable(MoniiRoute.Admin.route) {
+                        if (session.isAdmin) {
+                            AdminConsoleScreen(themeMode = session.themeMode)
+                        } else {
+                            LaunchedEffect(Unit) {
+                                navigateToTab(MoniiRoute.Calendar.route)
+                            }
+                        }
+                    }
                     composable(MoniiRoute.Profile.route) {
                         ProfileScreen(
                             isDarkTheme = isDark,
@@ -542,10 +574,11 @@ fun MoniiNavGraph(
             }
         }
 
-        // Floating Dual Quick-Add Buttons (Camera & Mic) — hidden on Stats Map tab and Profile tab to avoid overlapping controls
+        // Floating Dual Quick-Add Buttons (Camera & Mic) — hidden on Stats Map, Admin, and Profile tabs to avoid overlapping controls
         val onStatsRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Stats.route } == true
+        val onAdminRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Admin.route } == true
         val onProfileRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Profile.route } == true
-        if (!(onStatsRoute && isStatsMapActive) && !onProfileRoute) {
+        if (!(onStatsRoute && isStatsMapActive) && !onProfileRoute && !onAdminRoute) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -605,7 +638,8 @@ fun MoniiNavGraph(
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MoniiRoute.bottomTabs.forEach { tab ->
+                val visibleTabs = MoniiRoute.bottomTabsFor(session.isAdmin)
+                visibleTabs.forEach { tab ->
                     val selected = currentDest?.hierarchy?.any { it.route == tab.route } == true
                     val activeBg = palette.navActiveBg
                     val activeFg = palette.navActiveFg
@@ -625,7 +659,7 @@ fun MoniiNavGraph(
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = tab.label(lang),
-                            fontSize = 10.5.sp,
+                            fontSize = if (session.isAdmin) 9.5.sp else 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selected) activeFg else inactiveFg,
                             maxLines = 1
@@ -781,6 +815,39 @@ fun MoniiNavGraph(
                 onDownload = {
                     AppUpdateChecker.openDownload(context, info.downloadUrl)
                     pendingUpdate = null
+                }
+            )
+        }
+
+        deepLinkRedeemCode?.let { code ->
+            PromoRedeemDialog(
+                code = code,
+                isCloudVerified = !session.isGuestMode && session.emailVerified,
+                isBusy = deepLinkBusy,
+                successMessage = deepLinkSuccess,
+                errorMessage = deepLinkError,
+                onConfirmRedeem = {
+                    if (!deepLinkBusy) {
+                        deepLinkBusy = true
+                        deepLinkError = null
+                        scope.launch {
+                            val res = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                                TallyFirebase.redeemPromoCode(context, code)
+                            }
+                            deepLinkBusy = false
+                            res.onSuccess { (_, msg) ->
+                                deepLinkSuccess = msg
+                                sessionViewModel.refreshSubscriptionStatus()
+                            }.onFailure { err ->
+                                deepLinkError = err.message ?: trLang(lang, "Không thể quy đổi mã này.", "Could not redeem this code.")
+                            }
+                        }
+                    }
+                },
+                onDismiss = {
+                    deepLinkRedeemCode = null
+                    deepLinkSuccess = null
+                    deepLinkError = null
                 }
             )
         }

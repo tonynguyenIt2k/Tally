@@ -283,34 +283,37 @@ export function ProfileView({
         </div>
       </section>
 
-      <VipSection
-        subscription={subscription}
-        isAdmin={isAdmin}
-        currentAdminUid={currentAdminUid}
-        isCloudVerified={isCloudVerified}
-        billingConfig={billingConfig}
-        myOrders={myOrders}
-        adminOrders={adminOrders}
-        adminOrdersLoading={adminOrdersLoading}
-        adminPromoCodes={adminPromoCodes}
-        adminUsers={adminUsers}
-        adminUsersLoading={adminUsersLoading}
-        onCreateOrder={onCreateOrder}
-        onCheckOrderStatus={onCheckOrderStatus}
-        onSaveBillingConfig={onSaveBillingConfig}
-        onRefreshAdminOrders={onRefreshAdminOrders}
-        onApproveOrder={onApproveOrder}
-        onRejectOrder={onRejectOrder}
-        onRefreshAdminUsers={onRefreshAdminUsers}
-        onSetUserLock={onSetUserLock}
-        onGrantUserVip={onGrantUserVip}
-        onGrantUserLifetime={onGrantUserLifetime}
-        onRevokeUserVip={onRevokeUserVip}
-        onRedeemCode={onRedeemPromoCode}
-        onCreatePromoCode={onCreatePromoCode}
-        onTogglePromoActive={onTogglePromoActive}
-        onDeletePromoCode={onDeletePromoCode}
-      />
+      {!isAdmin && (
+        <VipSection
+          subscription={subscription}
+          isAdmin={false}
+          currentAdminUid={currentAdminUid}
+          isCloudVerified={isCloudVerified}
+          billingConfig={billingConfig}
+          myOrders={myOrders}
+          adminOrders={adminOrders}
+          adminOrdersLoading={adminOrdersLoading}
+          adminPromoCodes={adminPromoCodes}
+          adminUsers={adminUsers}
+          adminUsersLoading={adminUsersLoading}
+          onCreateOrder={onCreateOrder}
+          onCheckOrderStatus={onCheckOrderStatus}
+          onSaveBillingConfig={onSaveBillingConfig}
+          onRefreshAdminOrders={onRefreshAdminOrders}
+          onApproveOrder={onApproveOrder}
+          onRejectOrder={onRejectOrder}
+          onRefreshAdminUsers={onRefreshAdminUsers}
+          onSetUserLock={onSetUserLock}
+          onGrantUserVip={onGrantUserVip}
+          onGrantUserLifetime={onGrantUserLifetime}
+          onRevokeUserVip={onRevokeUserVip}
+          onRedeemCode={onRedeemPromoCode}
+          onCreatePromoCode={onCreatePromoCode}
+          onTogglePromoActive={onTogglePromoActive}
+          onDeletePromoCode={onDeletePromoCode}
+          showAdminConsole={false}
+        />
+      )}
 
       {/* Budget & Threshold Settings Form */}
       <form

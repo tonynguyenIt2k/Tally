@@ -19,6 +19,7 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -47,24 +49,15 @@ import com.monii.moneycalendar.domain.model.PromoCodeInfo
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
+import com.monii.moneycalendar.util.GiftCardFinish
+import com.monii.moneycalendar.util.LocalAppLanguage
 import com.monii.moneycalendar.util.QrCodeHelper
+import com.monii.moneycalendar.util.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
-
-private val QR_DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy")
-
-private fun formatQrExpiryVi(ms: Long): String {
-    if (ms <= 0L) return "—"
-    return runCatching {
-        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate().format(QR_DATE_FMT)
-    }.getOrDefault("—")
-}
 
 @Composable
 fun PromoQrScannerDialog(
@@ -360,138 +353,386 @@ fun PromoQrDisplayDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val palette = currentMoniiPalette(themeMode)
+    val lang = LocalAppLanguage.current
+    val isEn = lang.isEn
+    var selectedFinish by remember {
+        mutableStateOf(
+            when {
+                themeMode.isPink -> GiftCardFinish.ROSE
+                themeMode.isDark -> GiftCardFinish.OBSIDIAN
+                else -> GiftCardFinish.SILVER
+            }
+        )
+    }
     var copied by remember { mutableStateOf(false) }
 
-    val qrBitmap = remember(promo.code) {
-        QrCodeHelper.generateQrBitmap(VipConstants.buildPromoQrPayload(promo.code), sizePx = 640)
+    val cardBitmap = remember(promo.code, promo.durationDays, promo.usedCount, promo.maxUses, promo.expiresAtMs, promo.note, selectedFinish, isEn) {
+        QrCodeHelper.renderGiftCardBitmap(
+            qrPayload = VipConstants.buildPromoQrPayload(promo.code),
+            code = promo.code,
+            durationDays = promo.durationDays,
+            usedCount = promo.usedCount,
+            maxUses = promo.maxUses,
+            expiresAtMs = promo.expiresAtMs,
+            note = promo.note,
+            finish = selectedFinish,
+            isEn = isEn
+        )
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // Minimalist top bar: finish swatches + close button
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    GiftCardFinish.entries.forEach { finish ->
+                        val active = selectedFinish == finish
+                        Box(
+                            modifier = Modifier
+                                .size(if (active) 26.dp else 22.dp)
+                                .clip(CircleShape)
+                                .background(Color(finish.swatchColor))
+                                .border(
+                                    width = if (active) 2.5.dp else 1.dp,
+                                    color = if (active) Color.White else Color.White.copy(alpha = 0.35f),
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedFinish = finish }
+                        )
+                    }
+                    Text(
+                        text = if (isEn) selectedFinish.labelEn else selectedFinish.labelVi,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr("Đóng", "Close"),
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Floating Apple-style Gift Card image (WYSIWYG with shared PNG)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(900f / 1320f)
+                    .shadow(22.dp, RoundedCornerShape(24.dp), clip = false),
+                contentAlignment = Alignment.Center
+            ) {
+                if (cardBitmap != null) {
+                    Image(
+                        bitmap = cardBitmap.asImageBitmap(),
+                        contentDescription = tr("Thẻ quà tặng Tally VIP ${promo.code}", "Tally VIP Gift Card ${promo.code}"),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.White,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = tr("Không tạo được thẻ quà tặng.", "Unable to render Gift Card."),
+                                fontSize = 12.sp,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Crisp floating action bar
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = {
+                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        cb?.setPrimaryClip(ClipData.newPlainText("Tally VIP Code", promo.code))
+                        copied = true
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White.copy(alpha = 0.18f),
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (copied) tr("Đã chép", "Copied") else tr("Chép mã", "Copy code"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+                Button(
+                    onClick = {
+                        if (cardBitmap != null) {
+                            QrCodeHelper.shareQrBitmap(
+                                context = context,
+                                bitmap = cardBitmap,
+                                code = promo.code,
+                                durationDays = promo.durationDays,
+                                isEn = isEn
+                            )
+                        }
+                    },
+                    enabled = cardBitmap != null,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        contentColor = Color(0xFF15201B)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .height(46.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = tr("Chia sẻ thẻ", "Share card"),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun PromoRedeemDialog(
+    code: String,
+    isCloudVerified: Boolean,
+    isBusy: Boolean,
+    successMessage: String?,
+    errorMessage: String?,
+    onConfirmRedeem: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val lang = LocalAppLanguage.current
+    val isEn = lang.isEn
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .border(1.dp, palette.headerBorder, RoundedCornerShape(28.dp))
+                .padding(horizontal = 26.dp)
+                .border(1.dp, Color(0xFFE2E4DE).copy(alpha = 0.7f), RoundedCornerShape(28.dp))
         ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "QR quà tặng VIP",
-                            fontSize = 14.5.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "+${promo.durationDays} ngày · ${promo.usedCount}/${promo.maxUses} lượt · Hạn ${formatQrExpiryVi(promo.expiresAtMs)}",
-                            fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Đóng", modifier = Modifier.size(18.dp))
-                    }
-                }
-
-                Box(
+            Box(modifier = Modifier.fillMaxWidth()) {
+                IconButton(
+                    onClick = onDismiss,
                     modifier = Modifier
-                        .size(216.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Color.White)
-                        .border(1.dp, palette.cardBorder, RoundedCornerShape(18.dp))
-                        .padding(10.dp),
-                    contentAlignment = Alignment.Center
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .size(32.dp)
                 ) {
-                    if (qrBitmap != null) {
-                        Image(
-                            bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "Mã QR ${promo.code}",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Text("Không tạo được mã QR.", fontSize = 11.sp, color = Color(0xFF475569))
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr("Đóng", "Close"),
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
 
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.subtleBg)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                        .padding(horizontal = 22.dp, vertical = 26.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    Text(
-                        text = promo.code,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
-                    )
-                    if (!promo.note.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (!successMessage.isNullOrBlank()) Color(0xFFDCFCE7) else Color(0xFFE7F1E8)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (!successMessage.isNullOrBlank()) Icons.Rounded.CheckCircle else Icons.Rounded.CardGiftcard,
+                            contentDescription = null,
+                            tint = if (!successMessage.isNullOrBlank()) Color(0xFF15803D) else Color(0xFF1F4D37),
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         Text(
-                            text = promo.note,
+                            text = if (isEn) "TALLY VIP GIFT CARD" else "THẺ QUÀ TẶNG TALLY VIP",
                             fontSize = 10.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.8.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (!successMessage.isNullOrBlank()) {
+                                tr("Quy đổi thành công", "Redeemed!")
+                            } else {
+                                tr("Quy đổi mã quà tặng", "Redeem Gift Card")
+                            },
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+                            .border(1.dp, Color(0xFFDCE0D9).copy(alpha = 0.8f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = code,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 1.6.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            cb?.setPrimaryClip(ClipData.newPlainText("Tally VIP Code", promo.code))
-                            copied = true
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                    val bodyText = when {
+                        !successMessage.isNullOrBlank() -> successMessage
+                        !errorMessage.isNullOrBlank() -> errorMessage
+                        !isCloudVerified -> tr(
+                            "Vui lòng đăng nhập & xác minh email để quy đổi mã quà tặng này.",
+                            "Please sign in and verify your email to redeem this gift card."
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(if (copied) "Đã chép" else "Sao chép", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        else -> tr(
+                            "Chạm Quy đổi bên dưới để kích hoạt VIP ngay cho tài khoản của bạn.",
+                            "Tap Redeem below to activate VIP instantly on your account."
+                        )
                     }
-                    Button(
-                        onClick = {
-                            if (qrBitmap != null) {
-                                QrCodeHelper.shareQrBitmap(context, qrBitmap, promo.code)
+                    val bodyColor = when {
+                        !successMessage.isNullOrBlank() -> Color(0xFF15803D)
+                        !errorMessage.isNullOrBlank() -> Color(0xFFB91C1C)
+                        !isCloudVerified -> Color(0xFFB45309)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Text(
+                        text = bodyText,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = if (!successMessage.isNullOrBlank() || !errorMessage.isNullOrBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                        color = bodyColor,
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (!successMessage.isNullOrBlank()) {
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFF1F4D37),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text(tr("Xong", "Done"), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Button(
+                                onClick = onConfirmRedeem,
+                                enabled = !isBusy && isCloudVerified,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFF1F4D37),
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = Color.White
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                }
+                                Text(
+                                    text = if (isBusy) tr("Đang quy đổi...", "Redeeming...") else tr("Quy đổi", "Redeem"),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
-                        },
-                        enabled = qrBitmap != null,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.primary,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                    ) {
-                        Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text("Chia sẻ QR", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = onDismiss) {
+                                Text(
+                                    text = tr("Để sau", "Not now"),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                 }
             }

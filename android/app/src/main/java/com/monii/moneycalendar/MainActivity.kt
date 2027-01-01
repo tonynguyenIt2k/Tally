@@ -27,6 +27,7 @@ import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.data.service.BankQuickConfirmNotifier
+import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.navigation.MoniiNavGraph
 import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.theme.ForestPrimary
@@ -41,6 +42,7 @@ import java.time.LocalDate
 class MainActivity : ComponentActivity() {
     private var pendingOpenDate by mutableStateOf<LocalDate?>(null)
     private var pendingWidgetAction by mutableStateOf<String?>(null)
+    private var pendingRedeemCode by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
 
         pendingOpenDate = extractOpenDate(intent)
         pendingWidgetAction = extractWidgetAction(intent)
+        pendingRedeemCode = extractRedeemCode(intent)
         val initialCrash = CrashGuard.getLastCrash(this)
 
         setContent {
@@ -88,7 +91,9 @@ class MainActivity : ComponentActivity() {
                         initialOpenDate = pendingOpenDate,
                         onConsumedOpenDate = { pendingOpenDate = null },
                         initialWidgetAction = pendingWidgetAction,
-                        onConsumedWidgetAction = { pendingWidgetAction = null }
+                        onConsumedWidgetAction = { pendingWidgetAction = null },
+                        initialRedeemCode = pendingRedeemCode,
+                        onConsumedRedeemCode = { pendingRedeemCode = null }
                     )
                 }
             }
@@ -105,6 +110,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         extractOpenDate(intent)?.let { pendingOpenDate = it }
         extractWidgetAction(intent)?.let { pendingWidgetAction = it }
+        extractRedeemCode(intent)?.let { pendingRedeemCode = it }
     }
 
     private fun extractOpenDate(intent: Intent?): LocalDate? {
@@ -119,6 +125,11 @@ class MainActivity : ComponentActivity() {
         return intent?.getStringExtra(TallyWidgetConstants.EXTRA_WIDGET_ACTION)
             ?.trim()
             ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun extractRedeemCode(intent: Intent?): String? {
+        val data = intent?.data?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return null
+        return VipConstants.extractPromoCodeFromQr(data)
     }
 }
 

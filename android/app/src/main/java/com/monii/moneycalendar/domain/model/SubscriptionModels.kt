@@ -176,7 +176,7 @@ object VipConstants {
                     else {
                         val k = pair.substring(0, idx).lowercase()
                         val v = java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
-                        if (k == "promo" || k == "code") v else null
+                        if (k == "promo" || k == "code" || k == "redeem") v else null
                     }
                 }
                 if (param != null) {
