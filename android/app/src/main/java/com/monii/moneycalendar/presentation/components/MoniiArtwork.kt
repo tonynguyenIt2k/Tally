@@ -152,6 +152,7 @@ fun MoniiLogo(isDarkTheme: Boolean, modifier: Modifier = Modifier) {
  */
 @Composable
 fun MoniiMascot(modifier: Modifier = Modifier) {
+    val palette = currentMoniiPalette()
     Canvas(modifier = modifier) {
         val sx = size.width / 156f
         val sy = size.height / 150f
@@ -239,13 +240,16 @@ fun MoniiMascot(modifier: Modifier = Modifier) {
         drawOval(color = Color(0xFFF2B8B0).copy(alpha = 0.7f), topLeft = Offset(93.5f * sx, 68.4f * sy), size = Size(9f * sx, 5.2f * sy))
 
         // Mini calendar body
-        drawRoundRect(color = Color(0xFFF9FBF8), topLeft = Offset(27f * sx, 83f * sy), size = Size(96f * sx, 58f * sy), cornerRadius = CornerRadius(14f * u, 14f * u))
-        drawRoundRect(color = Color(0xFF527B60), topLeft = Offset(27f * sx, 83f * sy), size = Size(96f * sx, 19f * sy), cornerRadius = CornerRadius(9f * u, 9f * u))
-        drawRect(color = Color(0xFF527B60), topLeft = Offset(27f * sx, 94f * sy), size = Size(96f * sx, 8f * sy))
+        val calBodyColor = if (palette.isPink) Color(0xFFFCF9FA) else Color(0xFFF9FBF8)
+        val calHeaderColor = if (palette.isPink) Color(0xFF7B4B5A) else Color(0xFF527B60)
+        val calRingColor = if (palette.isPink) Color(0xFFE8D5DC) else Color(0xFFD5E3D4)
+        drawRoundRect(color = calBodyColor, topLeft = Offset(27f * sx, 83f * sy), size = Size(96f * sx, 58f * sy), cornerRadius = CornerRadius(14f * u, 14f * u))
+        drawRoundRect(color = calHeaderColor, topLeft = Offset(27f * sx, 83f * sy), size = Size(96f * sx, 19f * sy), cornerRadius = CornerRadius(9f * u, 9f * u))
+        drawRect(color = calHeaderColor, topLeft = Offset(27f * sx, 94f * sy), size = Size(96f * sx, 8f * sy))
 
         // Binding rings
         listOf(44f, 72f, 99f).forEach { rx ->
-            drawRoundRect(color = Color(0xFFD5E3D4), topLeft = Offset(rx * sx, 77f * sy), size = Size(8f * sx, 14f * sy), cornerRadius = CornerRadius(4f * u, 4f * u))
+            drawRoundRect(color = calRingColor, topLeft = Offset(rx * sx, 77f * sy), size = Size(8f * sx, 14f * sy), cornerRadius = CornerRadius(4f * u, 4f * u))
         }
 
         // Date squares

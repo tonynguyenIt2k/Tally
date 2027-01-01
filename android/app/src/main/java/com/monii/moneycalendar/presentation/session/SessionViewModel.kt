@@ -16,6 +16,7 @@ import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
+import com.monii.moneycalendar.util.AppIconManager
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -74,6 +75,7 @@ class SessionViewModel @Inject constructor(
     private val introOverrideFlow = MutableStateFlow(false)
 
     init {
+        AppIconManager.applyThemeIcon(appContext, prefs.userState.value.themeMode)
         viewModelScope.launch {
             // Only restore an active FirebaseAuth session if present on device.
             // Never auto-seed sample data on launch so new accounts start completely empty.
@@ -394,11 +396,12 @@ class SessionViewModel @Inject constructor(
     }
 
     fun cycleThemeMode() {
-        prefs.setThemeMode(prefs.userState.value.themeMode.next())
+        setThemeMode(prefs.userState.value.themeMode.next())
     }
 
     fun setThemeMode(mode: AppThemeMode) {
         prefs.setThemeMode(mode)
+        AppIconManager.applyThemeIcon(appContext, mode)
     }
 
     fun replayTour() {

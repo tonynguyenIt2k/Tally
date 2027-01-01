@@ -160,7 +160,7 @@ fun ProfileScreen(
                     modifier = Modifier
                         .size(52.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(if (themeMode.isPink) Color(0xFFFFEEF4) else Color(0xFFE9F3E9)),
+                        .background(if (themeMode.isPink) Color(0xFFECDCE1) else Color(0xFFE9F3E9)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -221,7 +221,7 @@ fun ProfileScreen(
                 ) {
                     listOf(
                         Triple(AppThemeMode.LIGHT, Color(0xFF2E4C3B), Color(0xFFE7F1E8)),
-                        Triple(AppThemeMode.PINK, Color(0xFFC23B72), Color(0xFFFFDCE9)),
+                        Triple(AppThemeMode.PINK, Color(0xFF4E2C36), Color(0xFFEADDE1)),
                         Triple(AppThemeMode.DARK, Color(0xFF8ED19C), Color(0xFF1A2420))
                     ).forEach { (mode, dotColor, chipBg) ->
                         val selected = themeMode == mode

@@ -102,25 +102,25 @@ enum class AppThemeMode(val storageKey: String, val labelVi: String) {
     }
 }
 
-// Blossom Pink palette tokens
-val PinkPrimary = Color(0xFFC23B72)
-val PinkDeep = Color(0xFF8F2351)
-val PinkMid = Color(0xFFB63268)
-val PinkHeroStart = Color(0xFFD95B90)
-val PinkHeroGlow = Color(0xFFF59BC0)
-val PinkNavActiveLight = Color(0xFFFFD6E6)
-val PinkNavActiveTextLight = Color(0xFF7A1D45)
-val PinkBackgroundLight = Color(0xFFFFF5F8)
-val PinkCardBorderLight = Color(0xFFF7D9E5)
-val PinkHeaderBorderLight = Color(0xFFF4CFE0)
-val PinkSurfaceSubtleLight = Color(0xFFFFEFF5)
-val PinkCellEmptyLight = Color(0xFFFCEAF2)
-val PinkCellEmptyTextLight = Color(0xFF7F5366)
-val PinkArrowPillLight = Color(0xFFFCE0EC)
-val PinkArrowPillIconLight = Color(0xFF9B2C5B)
-val PinkSoftChipBg = Color(0xFFFEEAF2)
-val PinkAccentText = Color(0xFFA6295C)
-val PinkMutedText = Color(0xFF8C5F73)
+// Calm Dusty Rosewood / Pink palette — matched to Forest Green saturation & depth
+val PinkPrimary = Color(0xFF4E2C36)
+val PinkDeep = Color(0xFF3C2129)
+val PinkMid = Color(0xFF4A2A33)
+val PinkHeroStart = Color(0xFF57313D)
+val PinkHeroGlow = Color(0xFF8E5768)
+val PinkNavActiveLight = Color(0xFFE3D1D6)
+val PinkNavActiveTextLight = Color(0xFF3D1C26)
+val PinkBackgroundLight = Color(0xFFFAF7F8)
+val PinkCardBorderLight = Color(0xFFF2EDEE)
+val PinkHeaderBorderLight = Color(0xFFF0E5E8)
+val PinkSurfaceSubtleLight = Color(0xFFF9F7F8)
+val PinkCellEmptyLight = Color(0xFFF7F2F3)
+val PinkCellEmptyTextLight = Color(0xFF6C575D)
+val PinkArrowPillLight = Color(0xFFECDCE1)
+val PinkArrowPillIconLight = Color(0xFF4C2933)
+val PinkSoftChipBg = Color(0xFFF6EEF0)
+val PinkAccentText = Color(0xFF562634)
+val PinkMutedText = Color(0xFF7D626A)
 
 val DarkCardBorder = CardBorderDark
 val LightCardBorder = CardBorderLight
@@ -202,10 +202,10 @@ fun currentMoniiPalette(
         headerSubtitle = Color(0xFF96ACA0),
         selectedRing = Color(0xFF9ED1B0),
         divider = Color(0xFF26342D),
-        iconTopStart = Color(0xFF355C47),
-        iconTopEnd = Color(0xFF1F392C),
+        iconTopStart = Color(0xFF1F2E27),
+        iconTopEnd = Color(0xFF111815),
         iconBarAccent = Color(0xFF8ED19C),
-        iconPeg = Color(0xFFDCEBD9)
+        iconPeg = Color(0xFFC9DFC7)
     )
     AppThemeMode.PINK -> MoniiAccentPalette(
         isDark = false,
@@ -214,8 +214,8 @@ fun currentMoniiPalette(
         heroMid = PinkMid,
         heroDeep = PinkDeep,
         heroGlow = PinkHeroGlow,
-        heroPillDark = Color(0xFF6B173B),
-        heroSubText = Color(0xFFFFDCE9),
+        heroPillDark = Color(0xFF311A21),
+        heroSubText = Color(0xFFE1CCD2),
         primary = PinkPrimary,
         primarySoftBg = PinkSoftChipBg,
         primarySoftText = PinkAccentText,
@@ -231,18 +231,18 @@ fun currentMoniiPalette(
         navBg = Color.White,
         arrowPillBg = PinkArrowPillLight,
         arrowPillFg = PinkArrowPillIconLight,
-        fabBg = PinkPrimary,
+        fabBg = Color(0xFF57313D),
         fabBorder = PinkBackgroundLight,
         headerChipBg = Color.White,
         headerIconTint = PinkAccentText,
-        headerTitle = Color(0xFF6A193C),
+        headerTitle = Color(0xFF3D1C26),
         headerSubtitle = PinkMutedText,
         selectedRing = PinkPrimary,
-        divider = Color(0xFFFBE5EE),
-        iconTopStart = Color(0xFFD95B90),
-        iconTopEnd = Color(0xFF8F2351),
-        iconBarAccent = Color(0xFFFFB8D5),
-        iconPeg = Color(0xFFFFE3EE)
+        divider = Color(0xFFF4F0F1),
+        iconTopStart = Color(0xFF5F3240),
+        iconTopEnd = Color(0xFF3B1D26),
+        iconBarAccent = Color(0xFFD38CA1),
+        iconPeg = Color(0xFFECD8DE)
     )
     AppThemeMode.LIGHT -> MoniiAccentPalette(
         isDark = false,
@@ -311,15 +311,15 @@ private val PinkColors = lightColorScheme(
     onPrimaryContainer = PinkNavActiveTextLight,
     secondary = PinkMid,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFCE2ED),
-    onSecondaryContainer = Color(0xFF7D1E47),
+    secondaryContainer = Color(0xFFECD8DE),
+    onSecondaryContainer = Color(0xFF562634),
     background = PinkBackgroundLight,
-    onBackground = Color(0xFF3A1928),
+    onBackground = Color(0xFF311B22),
     surface = CardLight,
-    onSurface = Color(0xFF3A1928),
+    onSurface = Color(0xFF311B22),
     surfaceVariant = PinkSurfaceSubtleLight,
     onSurfaceVariant = PinkMutedText,
-    outline = PinkHeaderBorderLight,
+    outline = Color(0xFFE6DBDE),
     outlineVariant = PinkCardBorderLight,
     error = ExpenseRed,
     onError = Color.White
