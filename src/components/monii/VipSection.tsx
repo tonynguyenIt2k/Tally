@@ -253,6 +253,7 @@ export function VipSection({
   return (
     <div className="space-y-4">
       {/* VIP Plan & Trial Card */}
+      {!isAdmin && (
       <section className="rounded-[24px] bg-white dark:bg-[#1A2420] border border-[#EDF2EE] dark:border-[#283630] p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -386,6 +387,7 @@ export function VipSection({
           </>
         )}
       </section>
+      )}
 
       {/* Manager Console (Admin only): Users & Promo Codes */}
       {isAdmin && (

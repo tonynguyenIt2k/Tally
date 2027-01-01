@@ -216,21 +216,56 @@ fun ProfileScreen(
             }
         }
 
-        // VIP Plans (89k/month, 299k lifetime), VietQR Checkout, 3-Day Free Trial & Promo Code Card
-        VipAndPromoCard(
-            subscription = state.subscription,
-            billingConfig = state.billingConfig,
-            myOrders = state.myOrders,
-            themeMode = themeMode,
-            isCloudVerified = isCloudVerified,
-            isAdmin = state.isAdmin,
-            isBusy = state.isVipBusy,
-            statusMessage = state.vipMessage,
-            errorMessage = state.vipError,
-            onCreateOrder = { tier -> viewModel.createPaymentOrder(tier) },
-            onCheckPaymentStatus = { viewModel.checkPaymentStatus() },
-            onRedeemCode = { code -> viewModel.redeemPromoCode(code) }
-        )
+        if (!state.isAdmin) {
+            // VIP Plans (89k/month, 299k lifetime), VietQR Checkout, 3-Day Free Trial & Promo Code Card
+            VipAndPromoCard(
+                subscription = state.subscription,
+                billingConfig = state.billingConfig,
+                myOrders = state.myOrders,
+                themeMode = themeMode,
+                isCloudVerified = isCloudVerified,
+                isAdmin = false,
+                isBusy = state.isVipBusy,
+                statusMessage = state.vipMessage,
+                errorMessage = state.vipError,
+                onCreateOrder = { tier -> viewModel.createPaymentOrder(tier) },
+                onCheckPaymentStatus = { viewModel.checkPaymentStatus() },
+                onRedeemCode = { code -> viewModel.redeemPromoCode(code) }
+            )
+        } else {
+            val adminNotice = state.vipMessage?.takeIf { it.isNotBlank() }
+            val adminErr = state.vipError?.takeIf { it.isNotBlank() }
+            if (adminNotice != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (themeMode.isDark) Color(0xFF1D3326) else Color(0xFFDCFCE7),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = adminNotice,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (themeMode.isDark) Color(0xFF86EFAC) else Color(0xFF166534),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+            if (adminErr != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (themeMode.isDark) Color(0xFF3A1E22) else Color(0xFFFEE2E2),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = adminErr,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                    )
+                }
+            }
+        }
 
         if (state.isAdmin) {
             var adminTab by remember { mutableIntStateOf(0) } // 0=User, 1=Đơn CK, 2=Mã
