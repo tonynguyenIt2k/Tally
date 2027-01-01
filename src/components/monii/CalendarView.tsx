@@ -21,6 +21,7 @@ import {
   toDateKey,
 } from '../../data/seedData';
 import { MealPhotoArtwork, MoniiMascot } from './MoniiArtwork';
+import { SponsoredAdBanner } from './VipSection';
 
 interface CalendarViewProps {
   year: number;
@@ -35,6 +36,8 @@ interface CalendarViewProps {
   onOpenGallery: () => void;
   onToggleBillPaid: (billId: string) => void;
   onOpenBillsTab: () => void;
+  hasVipAccess?: boolean;
+  onOpenVip?: () => void;
 }
 
 const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
@@ -52,6 +55,8 @@ export function CalendarView({
   onOpenGallery,
   onToggleBillPaid,
   onOpenBillsTab,
+  hasVipAccess = true,
+  onOpenVip,
 }: CalendarViewProps) {
   const activeMonth = monthKey(year, monthIndex);
 
@@ -430,6 +435,10 @@ export function CalendarView({
           )}
         </div>
       </section>
+
+      {!hasVipAccess && onOpenVip && (
+        <SponsoredAdBanner onUpgradeClick={onOpenVip} />
+      )}
     </div>
   );
 }

@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidPromoCodeId(code) {
+      return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -29,6 +33,15 @@ service cloud.firestore {
 
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        ('email' in request.auth.token
+          && request.auth.token.email is string
+          && request.auth.token.email.lower() == 'teahonglove2608@gmail.com')
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
     }
 
     function isValidCategory(cat) {
@@ -171,6 +184,242 @@ service cloud.firestore {
         && (!('note' in data) || (data.note is string && data.note.size() <= 300))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidSubscription(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'tier',
+          'vipUntil',
+          'trialEndsAt',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'tier',
+          'vipUntil',
+          'trialEndsAt',
+          'source',
+          'lastPromoCode',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid == userId
+        && data.uid.size() <= 128
+        && data.tier in ['FREE', 'VIP_YEARLY']
+        && data.vipUntil is timestamp
+        && data.trialEndsAt is timestamp
+        && data.source in ['TRIAL', 'PROMO', 'ADMIN']
+        && (!('lastPromoCode' in data) || isValidPromoCodeId(data.lastPromoCode))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromoCode(data, code) {
+      return data.keys().hasAll([
+          'code',
+          'planTier',
+          'durationDays',
+          'maxUses',
+          'usedCount',
+          'active',
+          'expiresAt',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code',
+          'planTier',
+          'durationDays',
+          'maxUses',
+          'usedCount',
+          'active',
+          'expiresAt',
+          'note',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.code is string
+        && data.code == code
+        && isValidPromoCodeId(data.code)
+        && data.planTier == 'VIP_YEARLY'
+        && data.durationDays is int
+        && data.durationDays >= 1
+        && data.durationDays <= 3650
+        && data.maxUses is int
+        && data.maxUses >= 1
+        && data.maxUses <= 10000
+        && data.usedCount is int
+        && data.usedCount >= 0
+        && data.usedCount <= data.maxUses
+        && data.active is bool
+        && data.expiresAt is timestamp
+        && (!('note' in data) || (data.note is string && data.note.size() <= 120))
+        && data.createdBy is string
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromoRedemption(data, code, userId) {
+      return data.keys().hasAll(['uid', 'code', 'redeemedAt'])
+        && data.keys().hasOnly(['uid', 'code', 'redeemedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && data.code is string
+        && data.code == code
+        && data.redeemedAt is timestamp;
+    }
+
+    function isValidPromoSubscriptionRedemptionChecked(userId, newSub, oldSub) {
+      let code = newSub.lastPromoCode;
+      let promoBefore = get(/databases/$(database)/documents/promoCodes/$(code)).data;
+      let promoAfter = getAfter(/databases/$(database)/documents/promoCodes/$(code)).data;
+      let baseTime = oldSub.vipUntil > request.time ? oldSub.vipUntil : request.time;
+      return exists(/databases/$(database)/documents/promoCodes/$(code))
+        && !exists(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(userId))
+        && existsAfter(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(userId))
+        && promoBefore.active == true
+        && promoBefore.expiresAt > request.time
+        && promoBefore.usedCount < promoBefore.maxUses
+        && promoAfter.usedCount == promoBefore.usedCount + 1
+        && newSub.tier == promoBefore.planTier
+        && newSub.vipUntil >= baseTime + duration.value(promoBefore.durationDays, 'd') - duration.value(5, 'm')
+        && newSub.vipUntil <= baseTime + duration.value(promoBefore.durationDays, 'd') + duration.value(5, 'm');
+    }
+
+    function isValidPromoSubscriptionRedemption(userId, newSub, oldSub) {
+      return ('lastPromoCode' in newSub)
+        && isValidPromoCodeId(newSub.lastPromoCode)
+        && newSub.source == 'PROMO'
+        && newSub.diff(oldSub).affectedKeys().hasOnly([
+          'tier',
+          'vipUntil',
+          'lastPromoCode',
+          'source',
+          'updatedAt'
+        ])
+        && isValidPromoSubscriptionRedemptionChecked(userId, newSub, oldSub);
+    }
+
+    // Read-only admin registry (managed in Firebase Console / backend only)
+    match /admins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId) && isVerified();
+      allow list, create, update, delete: if false;
+    }
+
+    // Isolated VIP subscription & 3-day trial entitlement per user
+    match /subscriptions/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isVerified()
+        && isValidSubscription(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().tier == 'FREE'
+            && incoming().source == 'TRIAL'
+            && incoming().vipUntil == request.time
+            && !('lastPromoCode' in incoming())
+            && incoming().trialEndsAt >= request.time + duration.value(71, 'h')
+            && incoming().trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerified()
+        && isValidSubscription(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tier',
+            'vipUntil',
+            'trialEndsAt',
+            'source',
+            'lastPromoCode',
+            'updatedAt'
+          ]))
+          || (
+            isOwner(userId)
+            && incoming().trialEndsAt == existing().trialEndsAt
+            && isValidPromoSubscriptionRedemption(userId, incoming(), existing())
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Manager-issued promo codes
+    match /promoCodes/{code} {
+      // Any verified user can look up a single code they typed; only admin can list their issued codes
+      allow get: if isValidPromoCodeId(code) && isVerified();
+      allow list: if isAdmin() && resource.data.createdBy == request.auth.uid;
+
+      allow create: if isValidPromoCodeId(code)
+        && isAdmin()
+        && isValidPromoCode(incoming(), code)
+        && incoming().createdBy == request.auth.uid
+        && incoming().usedCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidPromoCodeId(code)
+        && isVerified()
+        && isValidPromoCode(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'active',
+            'maxUses',
+            'expiresAt',
+            'note',
+            'updatedAt'
+          ]))
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['usedCount', 'updatedAt'])
+            && existing().active == true
+            && existing().expiresAt > request.time
+            && existing().usedCount < existing().maxUses
+            && incoming().usedCount == existing().usedCount + 1
+            && !exists(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(request.auth.uid))
+            && getAfter(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.lastPromoCode == code
+          )
+        );
+
+      allow delete: if isValidPromoCodeId(code) && isAdmin();
+
+      match /redemptions/{userId} {
+        allow get: if isValidPromoCodeId(code) && isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() && resource.data.code == code;
+
+        allow create: if isValidPromoCodeId(code)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isVerified()
+          && isValidPromoRedemption(incoming(), code, userId)
+          && incoming().redeemedAt == request.time
+          && !exists(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(userId))
+          && getAfter(/databases/$(database)/documents/promoCodes/$(code)).data.usedCount == get(/databases/$(database)/documents/promoCodes/$(code)).data.usedCount + 1
+          && getAfter(/databases/$(database)/documents/subscriptions/$(userId)).data.lastPromoCode == code;
+
+        allow update, delete: if false;
+      }
     }
 
     match /users/{userId} {

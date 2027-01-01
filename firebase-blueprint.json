@@ -216,6 +216,156 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Isolated VIP entitlement and 3-day free trial record per user account.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the subscriber."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["FREE", "VIP_YEARLY"],
+          "description": "Current subscription tier."
+        },
+        "vipUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "VIP expiration timestamp (equals createdAt when no paid/promo VIP active)."
+        },
+        "trialEndsAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "One-time 3-day free trial end timestamp for new accounts."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["TRIAL", "PROMO", "ADMIN"],
+          "description": "Source of the latest entitlement update."
+        },
+        "lastPromoCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Most recent redeemed promo code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": ["uid", "tier", "vipUntil", "trialEndsAt", "source", "createdAt", "updatedAt"]
+    },
+    "PromoCode": {
+      "title": "PromoCode",
+      "description": "Admin-issued promo code granting VIP access for a configured number of days.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Uppercase promo code string matching the document ID."
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["VIP_YEARLY"],
+          "description": "Tier granted when redeemed."
+        },
+        "durationDays": {
+          "type": "integer",
+          "description": "Number of VIP days granted (1..3650, default 365)."
+        },
+        "maxUses": {
+          "type": "integer",
+          "description": "Maximum allowed redemptions (1..10000)."
+        },
+        "usedCount": {
+          "type": "integer",
+          "description": "Current number of redemptions."
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the promo code is currently active."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp after which the code cannot be redeemed."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 120,
+          "description": "Optional internal note from manager."
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who issued the promo code."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "code",
+        "planTier",
+        "durationDays",
+        "maxUses",
+        "usedCount",
+        "active",
+        "expiresAt",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PromoRedemption": {
+      "title": "PromoRedemption",
+      "description": "Per-user redemption marker preventing duplicate use of the same promo code.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the user redeeming the code."
+        },
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9_\\-]+$",
+          "description": "Promo code matching the parent document ID."
+        },
+        "redeemedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of redemption."
+        }
+      },
+      "required": ["uid", "code", "redeemedAt"]
     }
   },
   "firestore": {
@@ -230,6 +380,22 @@
     "/users/{userId}/bills/{billId}": {
       "schema": { "$ref": "#/entities/Bill" },
       "description": "User-scoped scheduled bills."
+    },
+    "/subscriptions/{userId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Owner-readable and admin-managed VIP subscription and 3-day trial record."
+    },
+    "/promoCodes/{code}": {
+      "schema": { "$ref": "#/entities/PromoCode" },
+      "description": "Manager-issued VIP promo codes redeemable via atomic batch."
+    },
+    "/promoCodes/{code}/redemptions/{userId}": {
+      "schema": { "$ref": "#/entities/PromoRedemption" },
+      "description": "One-time redemption record per user per promo code."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Server/console-managed admin role registry (read-only by owner)."
     }
   }
 }

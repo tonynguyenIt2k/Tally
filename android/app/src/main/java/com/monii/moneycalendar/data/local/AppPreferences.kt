@@ -3,6 +3,10 @@ package com.monii.moneycalendar.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.SubscriptionInfo
+import com.monii.moneycalendar.domain.model.SubscriptionSource
+import com.monii.moneycalendar.domain.model.SubscriptionTier
+import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -24,8 +28,24 @@ data class AppUserState(
     val firebaseUid: String = "",
     val authProvider: String = "", // "google", "password", "guest"
     val emailVerified: Boolean = false,
-    val hasSeededSample: Boolean = false
-)
+    val hasSeededSample: Boolean = false,
+    val vipTier: SubscriptionTier = SubscriptionTier.FREE,
+    val vipUntilMs: Long = 0L,
+    val trialEndsAtMs: Long = 0L,
+    val vipSource: SubscriptionSource = SubscriptionSource.TRIAL,
+    val lastPromoCode: String? = null,
+    val isAdmin: Boolean = false
+) {
+    val subscription: SubscriptionInfo
+        get() = SubscriptionInfo(
+            uid = firebaseUid,
+            tier = vipTier,
+            vipUntilMs = vipUntilMs,
+            trialEndsAtMs = trialEndsAtMs,
+            source = vipSource,
+            lastPromoCode = lastPromoCode
+        )
+}
 
 @Singleton
 class AppPreferences @Inject constructor(
@@ -49,10 +69,20 @@ class AppPreferences @Inject constructor(
     private fun safeString(key: String, default: String): String =
         runCatching { prefs.getString(key, default) ?: default }.getOrDefault(default)
 
+    private fun ensureLocalTrialStartMs(): Long {
+        val saved = safeLong(KEY_LOCAL_TRIAL_STARTED_AT, 0L)
+        if (saved > 0L) return saved
+        val now = System.currentTimeMillis()
+        prefs.edit().putLong(KEY_LOCAL_TRIAL_STARTED_AT, now).apply()
+        return now
+    }
+
     private fun readUserState(): AppUserState {
         val legacyDark = safeBool(KEY_DARK_THEME, false)
         val rawTheme = runCatching { prefs.getString(KEY_THEME_MODE, null) }.getOrNull()
         val mode = AppThemeMode.fromKey(rawTheme, fallbackDark = legacyDark)
+        val localTrialEnd = ensureLocalTrialStartMs() + VipConstants.TRIAL_DURATION_DAYS * VipConstants.DAY_MS
+        val storedTrialEnd = safeLong(KEY_VIP_TRIAL_ENDS_AT, 0L)
         return AppUserState(
             hasCompletedOnboarding = safeBool(KEY_ONBOARDING, false),
             isLoggedIn = safeBool(KEY_LOGGED_IN, false),
@@ -66,7 +96,13 @@ class AppPreferences @Inject constructor(
             firebaseUid = safeString(KEY_FIREBASE_UID, ""),
             authProvider = safeString(KEY_AUTH_PROVIDER, ""),
             emailVerified = safeBool(KEY_EMAIL_VERIFIED, false),
-            hasSeededSample = safeBool(KEY_SEEDED_SAMPLE, false)
+            hasSeededSample = safeBool(KEY_SEEDED_SAMPLE, false),
+            vipTier = SubscriptionTier.fromKey(runCatching { prefs.getString(KEY_VIP_TIER, null) }.getOrNull()),
+            vipUntilMs = safeLong(KEY_VIP_UNTIL_MS, 0L),
+            trialEndsAtMs = if (storedTrialEnd > 0L) storedTrialEnd else localTrialEnd,
+            vipSource = SubscriptionSource.fromKey(runCatching { prefs.getString(KEY_VIP_SOURCE, null) }.getOrNull()),
+            lastPromoCode = runCatching { prefs.getString(KEY_VIP_LAST_PROMO, null) }.getOrNull()?.takeIf { it.isNotBlank() },
+            isAdmin = safeBool(KEY_IS_ADMIN, false)
         )
     }
 
@@ -114,6 +150,7 @@ class AppPreferences @Inject constructor(
     }
 
     fun logout() {
+        // Note: intentionally preserve KEY_LOCAL_TRIAL_STARTED_AT so logging out cannot reset the 3-day trial.
         prefs.edit()
             .putBoolean(KEY_LOGGED_IN, false)
             .putBoolean(KEY_GUEST_MODE, false)
@@ -122,8 +159,34 @@ class AppPreferences @Inject constructor(
             .putBoolean(KEY_EMAIL_VERIFIED, false)
             .putBoolean(KEY_SEEDED_SAMPLE, false)
             .putBoolean(KEY_SETTINGS_DIRTY, false)
+            .putString(KEY_VIP_TIER, SubscriptionTier.FREE.storageKey)
+            .putLong(KEY_VIP_UNTIL_MS, 0L)
+            .putLong(KEY_VIP_TRIAL_ENDS_AT, 0L)
+            .putString(KEY_VIP_SOURCE, SubscriptionSource.TRIAL.storageKey)
+            .putString(KEY_VIP_LAST_PROMO, "")
+            .putBoolean(KEY_IS_ADMIN, false)
             .apply()
         _userState.value = readUserState()
+    }
+
+    fun updateSubscription(sub: SubscriptionInfo) {
+        prefs.edit()
+            .putString(KEY_VIP_TIER, sub.tier.storageKey)
+            .putLong(KEY_VIP_UNTIL_MS, sub.vipUntilMs)
+            .putLong(KEY_VIP_TRIAL_ENDS_AT, sub.trialEndsAtMs)
+            .putString(KEY_VIP_SOURCE, sub.source.storageKey)
+            .putString(KEY_VIP_LAST_PROMO, sub.lastPromoCode.orEmpty())
+            .apply()
+        _userState.value = readUserState()
+    }
+
+    fun updateIsAdmin(isAdmin: Boolean) {
+        prefs.edit().putBoolean(KEY_IS_ADMIN, isAdmin).apply()
+        _userState.value = readUserState()
+    }
+
+    fun hasVipOrTrialAccess(): Boolean {
+        return VipConstants.evaluateEntitlement(_userState.value.subscription).hasAccess
     }
 
     fun setTourCompleted(completed: Boolean) {
@@ -196,5 +259,12 @@ class AppPreferences @Inject constructor(
         private const val KEY_SEEDED_SAMPLE = "has_seeded_sample"
         private const val KEY_SETTINGS_DIRTY = "settings_dirty_for_cloud"
         private const val KEY_SETTINGS_UPDATED_AT = "settings_updated_at"
+        private const val KEY_LOCAL_TRIAL_STARTED_AT = "local_trial_started_at_ms"
+        private const val KEY_VIP_TIER = "vip_tier"
+        private const val KEY_VIP_UNTIL_MS = "vip_until_ms"
+        private const val KEY_VIP_TRIAL_ENDS_AT = "vip_trial_ends_at_ms"
+        private const val KEY_VIP_SOURCE = "vip_source"
+        private const val KEY_VIP_LAST_PROMO = "vip_last_promo"
+        private const val KEY_IS_ADMIN = "is_admin_manager"
     }
 }

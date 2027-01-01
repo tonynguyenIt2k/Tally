@@ -8,6 +8,8 @@ import com.monii.moneycalendar.data.local.SampleDataSeeder
 import com.monii.moneycalendar.data.local.TransactionDao
 import com.monii.moneycalendar.data.remote.TallyFirebase
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.PromoCodeInfo
+import com.monii.moneycalendar.domain.model.SubscriptionInfo
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.PhotoStorageStats
@@ -33,10 +35,24 @@ private data class StorageMemoryState(
     val photoOptimizeSummary: String? = null
 )
 
+private data class VipUiState(
+    val adminPromoCodes: List<PromoCodeInfo> = emptyList(),
+    val isBusy: Boolean = false,
+    val message: String? = null,
+    val error: String? = null
+)
+
 data class ProfileUiState(
     val userName: String = "Minh Anh",
     val userEmail: String = "",
     val isGuestMode: Boolean = false,
+    val emailVerified: Boolean = false,
+    val subscription: SubscriptionInfo = SubscriptionInfo(),
+    val isAdmin: Boolean = false,
+    val adminPromoCodes: List<PromoCodeInfo> = emptyList(),
+    val isVipBusy: Boolean = false,
+    val vipMessage: String? = null,
+    val vipError: String? = null,
     val settings: BudgetSettings = BudgetSettings(),
     val statusMessage: String? = null,
     val photoStats: PhotoStorageStats = PhotoStorageStats(),
@@ -56,21 +72,31 @@ class ProfileViewModel @Inject constructor(
 
     private val messageFlow = MutableStateFlow<String?>(null)
     private val storageMemoryFlow = MutableStateFlow(StorageMemoryState())
+    private val vipFlow = MutableStateFlow(VipUiState())
 
     init {
         refreshStorageAndMemory()
+        refreshVipState()
     }
 
     val uiState: StateFlow<ProfileUiState> = combine(
         prefs.userState,
         settingsRepository.observeSettings(),
         messageFlow,
-        storageMemoryFlow
-    ) { user, settings, msg, storage ->
+        storageMemoryFlow,
+        vipFlow
+    ) { user, settings, msg, storage, vip ->
         ProfileUiState(
             userName = user.userName,
             userEmail = user.userEmail,
             isGuestMode = user.isGuestMode,
+            emailVerified = user.emailVerified,
+            subscription = user.subscription,
+            isAdmin = user.isAdmin,
+            adminPromoCodes = vip.adminPromoCodes,
+            isVipBusy = vip.isBusy,
+            vipMessage = vip.message,
+            vipError = vip.error,
             settings = settings,
             statusMessage = msg,
             photoStats = storage.photoStats,
@@ -83,6 +109,104 @@ class ProfileViewModel @Inject constructor(
         started = SharingStarted.WhileSubscribed(5_000),
         initialValue = ProfileUiState()
     )
+
+    fun refreshVipState() {
+        viewModelScope.launch {
+            val profile = withContext(Dispatchers.IO) { TallyFirebase.currentUser(appContext) } ?: return@launch
+            val sub = withContext(Dispatchers.IO) {
+                TallyFirebase.ensureRemoteSubscription(appContext, profile).getOrNull()
+            }
+            if (sub != null) {
+                prefs.updateSubscription(sub)
+            }
+            val adminFlag = withContext(Dispatchers.IO) { TallyFirebase.checkIsAdmin(appContext, profile) }
+            prefs.updateIsAdmin(adminFlag)
+            if (adminFlag) {
+                val codes = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminPromoCodes(appContext, profile.uid).getOrDefault(emptyList())
+                }
+                vipFlow.value = vipFlow.value.copy(adminPromoCodes = codes)
+            } else {
+                vipFlow.value = vipFlow.value.copy(adminPromoCodes = emptyList())
+            }
+        }
+    }
+
+    fun redeemPromoCode(rawCode: String) {
+        if (vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.redeemPromoCode(appContext, rawCode)
+            }
+            result.onSuccess { (updatedSub, msg) ->
+                prefs.updateSubscription(updatedSub)
+                vipFlow.value = vipFlow.value.copy(isBusy = false, message = msg, error = null)
+                if (prefs.userState.value.isAdmin) {
+                    refreshVipState()
+                }
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể kích hoạt mã khuyến mại."
+                )
+            }
+        }
+    }
+
+    fun createPromoCode(code: String, durationDays: Int, maxUses: Int, validDays: Int, note: String?) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank() || !prefs.userState.value.isAdmin) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.createAdminPromoCode(appContext, uid, code, durationDays, maxUses, validDays, note)
+            }
+            result.onSuccess { created ->
+                val codes = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminPromoCodes(appContext, uid).getOrDefault(emptyList())
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminPromoCodes = codes,
+                    message = "Đã tạo mã ${created.code}."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể tạo mã khuyến mại."
+                )
+            }
+        }
+    }
+
+    fun togglePromoActive(code: String, active: Boolean) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank() || !prefs.userState.value.isAdmin) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                TallyFirebase.toggleAdminPromoActive(appContext, code, active)
+            }
+            val codes = withContext(Dispatchers.IO) {
+                TallyFirebase.listAdminPromoCodes(appContext, uid).getOrDefault(emptyList())
+            }
+            vipFlow.value = vipFlow.value.copy(adminPromoCodes = codes)
+        }
+    }
+
+    fun deletePromoCode(code: String) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank() || !prefs.userState.value.isAdmin) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                TallyFirebase.deleteAdminPromoCode(appContext, code)
+            }
+            val codes = withContext(Dispatchers.IO) {
+                TallyFirebase.listAdminPromoCodes(appContext, uid).getOrDefault(emptyList())
+            }
+            vipFlow.value = vipFlow.value.copy(adminPromoCodes = codes)
+        }
+    }
 
     fun refreshStorageAndMemory() {
         viewModelScope.launch {

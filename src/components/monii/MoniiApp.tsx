@@ -26,6 +26,8 @@ import type {
   BudgetSettings,
   MoniiStoreState,
   MoniiTab,
+  PromoCodeInfo,
+  SubscriptionInfo,
   Transaction,
 } from '../../types/monii';
 import {
@@ -48,6 +50,17 @@ import {
   toggleBillPaidRemote,
   updateUserProfileRemote,
 } from '../../lib/firestoreService';
+import {
+  checkIsAdmin,
+  createAdminPromoCode,
+  deleteAdminPromoCode,
+  ensureSubscription,
+  evaluateEntitlement,
+  getGuestTrialSubscription,
+  listAdminPromoCodes,
+  redeemPromoCode,
+  toggleAdminPromoActive,
+} from '../../lib/subscriptionService';
 import { MoniiLogo, TallyIcon } from './MoniiArtwork';
 import { CalendarView } from './CalendarView';
 import { BillsView } from './BillsView';
@@ -115,6 +128,11 @@ export function MoniiApp() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
   const [verifyBusy, setVerifyBusy] = useState<'RESEND' | 'CHECK' | null>(null);
   const [importingEmpty, setImportingEmpty] = useState(false);
+  const [subscription, setSubscription] = useState<SubscriptionInfo | null>(() =>
+    getGuestTrialSubscription()
+  );
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminPromoCodes, setAdminPromoCodes] = useState<PromoCodeInfo[]>([]);
 
   const pendingPrefsRef = useRef<{ userName: string; monthlyLimit: number } | null>(null);
   const loadedUidRef = useRef<string | null>(null);
@@ -165,10 +183,12 @@ export function MoniiApp() {
               userName: user.displayName || user.email?.split('@')[0] || DEFAULT_SETTINGS.userName,
             };
 
-        const [profile, transactions, bills] = await Promise.all([
+        const [profile, transactions, bills, sub, adminFlag] = await Promise.all([
           ensureUserProfile(user, preferred),
           fetchUserTransactions(user.uid),
           fetchUserBills(user.uid),
+          ensureSubscription(user),
+          checkIsAdmin(user),
         ]);
         pendingPrefsRef.current = null;
 
@@ -178,6 +198,14 @@ export function MoniiApp() {
           bills,
           lastSyncedAt: Date.now(),
         });
+        setSubscription(sub);
+        setIsAdmin(adminFlag);
+        if (adminFlag) {
+          const codes = await listAdminPromoCodes(user.uid);
+          setAdminPromoCodes(codes);
+        } else {
+          setAdminPromoCodes([]);
+        }
       } catch {
         showToast('Không thể đồng bộ dữ liệu Firestore. Vui lòng thử lại.');
       } finally {
@@ -223,6 +251,9 @@ export function MoniiApp() {
         }
       } else {
         loadedUidRef.current = null;
+        setIsAdmin(false);
+        setAdminPromoCodes([]);
+        setSubscription(getGuestTrialSubscription());
       }
     });
     return unsub;
@@ -702,6 +733,8 @@ export function MoniiApp() {
                       onOpenGallery={() => setShowGallerySheet(true)}
                       onToggleBillPaid={handleToggleBillPaid}
                       onOpenBillsTab={() => setTab('BILLS')}
+                      hasVipAccess={evaluateEntitlement(subscription).hasAccess}
+                      onOpenVip={() => setTab('PROFILE')}
                     />
                   )}
 
@@ -735,6 +768,39 @@ export function MoniiApp() {
                       emailVerified={emailVerifiedFlag}
                       transactions={store.transactions}
                       lastSyncedAt={store.lastSyncedAt}
+                      subscription={subscription}
+                      isAdmin={isAdmin}
+                      adminPromoCodes={adminPromoCodes}
+                      onRedeemPromoCode={async (code) => {
+                        if (!fbUser) {
+                          throw new Error('Vui lòng đăng nhập tài khoản để nhập mã khuyến mại.');
+                        }
+                        const res = await redeemPromoCode(fbUser, code);
+                        setSubscription(res.subscription);
+                        if (isAdmin) {
+                          setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                        }
+                        showToast(res.message);
+                        return res.message;
+                      }}
+                      onCreatePromoCode={async (input) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp mã.');
+                        }
+                        await createAdminPromoCode(fbUser.uid, input);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                        showToast('Đã cấp mã khuyến mại VIP mới.');
+                      }}
+                      onTogglePromoActive={async (code, active) => {
+                        if (!fbUser || !isAdmin) return;
+                        await toggleAdminPromoActive(code, active);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                      }}
+                      onDeletePromoCode={async (code) => {
+                        if (!fbUser || !isAdmin) return;
+                        await deleteAdminPromoCode(code);
+                        setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                      }}
                       onUpdateSettings={handleUpdateSettings}
                       onSyncNow={handleSyncNow}
                       onResetSeed={handleResetSeed}

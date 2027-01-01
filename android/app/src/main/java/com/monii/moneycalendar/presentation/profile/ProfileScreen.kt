@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.BuildConfig
 import com.monii.moneycalendar.data.service.BankAutoTrackPrefs
 import com.monii.moneycalendar.data.service.BankQuickConfirmNotifier
+import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.AppUpdateChecker
 import com.monii.moneycalendar.util.AppUpdateInfo
@@ -104,6 +105,7 @@ fun ProfileScreen(
                 autoDetectedCount = BankAutoTrackPrefs.getDetectedCount(context)
                 autoLastSummary = BankAutoTrackPrefs.getLastSummary(context)
                 viewModel.refreshStorageAndMemory()
+                viewModel.refreshVipState()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -134,6 +136,8 @@ fun ProfileScreen(
 
     val palette = currentMoniiPalette(themeMode)
     val cardBorder = palette.cardBorder
+    val entitlement = VipConstants.evaluateEntitlement(state.subscription)
+    val isCloudVerified = !state.isGuestMode && state.emailVerified
 
     Column(
         modifier = Modifier
@@ -205,6 +209,30 @@ fun ProfileScreen(
                     )
                 }
             }
+        }
+
+        // VIP Plan (89k/year), 3-Day Free Trial & Promo Code Card
+        VipAndPromoCard(
+            subscription = state.subscription,
+            themeMode = themeMode,
+            isCloudVerified = isCloudVerified,
+            isBusy = state.isVipBusy,
+            statusMessage = state.vipMessage,
+            errorMessage = state.vipError,
+            onRedeemCode = { code -> viewModel.redeemPromoCode(code) }
+        )
+
+        if (state.isAdmin) {
+            AdminPromoManagerCard(
+                promoCodes = state.adminPromoCodes,
+                themeMode = themeMode,
+                isBusy = state.isVipBusy,
+                onCreatePromoCode = { code, dDays, mUses, vDays, note ->
+                    viewModel.createPromoCode(code, dDays, mUses, vDays, note)
+                },
+                onToggleActive = { code, active -> viewModel.togglePromoActive(code, active) },
+                onDeleteCode = { code -> viewModel.deletePromoCode(code) }
+            )
         }
 
         // Theme Mode Picker Card (Sáng / Hồng / Tối)
@@ -363,15 +391,35 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Tự động ghi chuyển khoản", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("Tự động ghi chuyển khoản", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA))
+                                    .padding(horizontal = 6.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "VIP",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212)
+                                )
+                            }
+                        }
                         Text(
                             text = when {
+                                !entitlement.hasAccess -> "Cần gói VIP 89k/năm (hoặc dùng thử 3 ngày)"
                                 !notifAccessGranted -> "Chưa cấp quyền đọc thông báo"
                                 autoTrackEnabled -> "Đang hoạt động · Đã tự ghi $autoDetectedCount giao dịch"
                                 else -> "Đang tắt tạm thời"
                             },
                             fontSize = 11.sp,
                             color = when {
+                                !entitlement.hasAccess -> if (isDarkTheme) AmberWarningDark else AmberWarning
                                 !notifAccessGranted -> if (isDarkTheme) AmberWarningDark else AmberWarning
                                 autoTrackEnabled -> palette.primarySoftText
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -380,8 +428,10 @@ fun ProfileScreen(
                         )
                     }
                     Switch(
-                        checked = autoTrackEnabled && notifAccessGranted,
+                        checked = entitlement.hasAccess && autoTrackEnabled && notifAccessGranted,
+                        enabled = entitlement.hasAccess,
                         onCheckedChange = { checked ->
+                            if (!entitlement.hasAccess) return@Switch
                             if (!notifAccessGranted) {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

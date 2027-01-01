@@ -367,6 +367,8 @@ fun MoniiNavGraph(
                             onOpenDayDetail = { detailDate = it },
                             onOpenGallery = { showGallerySheet = true },
                             onOpenBillsTab = { navigateToTab(MoniiRoute.Bills.route) },
+                            hasVipAccess = session.hasVipAccess,
+                            onOpenVip = { navigateToTab(MoniiRoute.Profile.route) },
                             viewModel = calendarViewModel,
                             extrasViewModel = extrasViewModel
                         )

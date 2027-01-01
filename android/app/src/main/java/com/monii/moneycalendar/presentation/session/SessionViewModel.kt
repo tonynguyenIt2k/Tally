@@ -14,6 +14,7 @@ import com.monii.moneycalendar.data.remote.TallyFirebase
 import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.BudgetSettings
 import com.monii.moneycalendar.domain.model.Transaction
+import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.util.AppIconManager
@@ -49,7 +50,8 @@ data class SessionUiState(
     val authNotice: String? = null,
     val currentMonth: YearMonth = YearMonth.now(),
     val selectedDate: LocalDate = LocalDate.now(),
-    val activeTourStep: Int? = null // 0..4 matching GuidedTour.tsx
+    val activeTourStep: Int? = null, // 0..4 matching GuidedTour.tsx
+    val hasVipAccess: Boolean = true
 )
 
 private data class AuthTransientState(
@@ -132,7 +134,8 @@ class SessionViewModel @Inject constructor(
             authNotice = auth.notice,
             currentMonth = month,
             selectedDate = date,
-            activeTourStep = tourStep
+            activeTourStep = tourStep,
+            hasVipAccess = VipConstants.evaluateEntitlement(user.subscription).hasAccess
         )
     }.stateIn(
         scope = viewModelScope,
@@ -147,7 +150,8 @@ class SessionViewModel @Inject constructor(
             userEmail = prefs.userState.value.userEmail,
             firebaseUid = prefs.userState.value.firebaseUid,
             authProvider = prefs.userState.value.authProvider,
-            emailVerified = prefs.userState.value.emailVerified
+            emailVerified = prefs.userState.value.emailVerified,
+            hasVipAccess = prefs.hasVipOrTrialAccess()
         )
     )
 
@@ -347,6 +351,12 @@ class SessionViewModel @Inject constructor(
                     billDao.deleteAll()
                 }
             }
+            val remoteSub = TallyFirebase.ensureRemoteSubscription(appContext, profile).getOrNull()
+            if (remoteSub != null) {
+                prefs.updateSubscription(remoteSub)
+            }
+            val isAdmin = TallyFirebase.checkIsAdmin(appContext, profile)
+            prefs.updateIsAdmin(isAdmin)
         }
     }
 

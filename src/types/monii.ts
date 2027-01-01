@@ -62,3 +62,33 @@ export interface MoniiStoreState {
   settings: BudgetSettings;
   lastSyncedAt: number | null;
 }
+
+export type SubscriptionTier = 'FREE' | 'VIP_YEARLY';
+export type SubscriptionSource = 'TRIAL' | 'PROMO' | 'ADMIN';
+export type EntitlementStatus = 'VIP' | 'TRIAL' | 'EXPIRED';
+
+export interface SubscriptionInfo {
+  uid: string;
+  tier: SubscriptionTier;
+  vipUntilMs: number;
+  trialEndsAtMs: number;
+  source: SubscriptionSource;
+  lastPromoCode?: string;
+}
+
+export interface PromoCodeInfo {
+  code: string;
+  planTier: 'VIP_YEARLY';
+  durationDays: number;
+  maxUses: number;
+  usedCount: number;
+  active: boolean;
+  expiresAtMs: number;
+  note?: string;
+  createdBy: string;
+}
+
+export const VIP_YEARLY_PRICE_VND = 89_000;
+export const TRIAL_DURATION_DAYS = 3;
+export const ADMIN_EMAIL = 'teahonglove2608@gmail.com';
+

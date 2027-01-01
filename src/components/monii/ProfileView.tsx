@@ -12,8 +12,9 @@ import {
   ShieldAlert,
   Sun,
 } from 'lucide-react';
-import type { BudgetSettings, Transaction } from '../../types/monii';
+import type { BudgetSettings, PromoCodeInfo, SubscriptionInfo, Transaction } from '../../types/monii';
 import { formatVnd } from '../../data/seedData';
+import { VipSection } from './VipSection';
 
 interface ProfileViewProps {
   settings: BudgetSettings;
@@ -22,6 +23,19 @@ interface ProfileViewProps {
   emailVerified?: boolean;
   transactions: Transaction[];
   lastSyncedAt: number | null;
+  subscription: SubscriptionInfo | null;
+  isAdmin: boolean;
+  adminPromoCodes: PromoCodeInfo[];
+  onRedeemPromoCode: (code: string) => Promise<string>;
+  onCreatePromoCode: (input: {
+    code: string;
+    durationDays: number;
+    maxUses: number;
+    validDays: number;
+    note?: string;
+  }) => Promise<void>;
+  onTogglePromoActive: (code: string, active: boolean) => Promise<void>;
+  onDeletePromoCode: (code: string) => Promise<void>;
   onUpdateSettings: (patch: Partial<BudgetSettings>) => void;
   onSyncNow: () => Promise<void> | void;
   onResetSeed: () => Promise<void> | void;
@@ -36,6 +50,13 @@ export function ProfileView({
   emailVerified = false,
   transactions,
   lastSyncedAt,
+  subscription,
+  isAdmin,
+  adminPromoCodes,
+  onRedeemPromoCode,
+  onCreatePromoCode,
+  onTogglePromoActive,
+  onDeletePromoCode,
   onUpdateSettings,
   onSyncNow,
   onResetSeed,
@@ -168,6 +189,17 @@ export function ProfileView({
           {settings.darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
       </section>
+
+      <VipSection
+        subscription={subscription}
+        isAdmin={isAdmin}
+        isCloudVerified={isCloudVerified}
+        adminPromoCodes={adminPromoCodes}
+        onRedeemCode={onRedeemPromoCode}
+        onCreatePromoCode={onCreatePromoCode}
+        onTogglePromoActive={onTogglePromoActive}
+        onDeletePromoCode={onDeletePromoCode}
+      />
 
       {/* Budget & Threshold Settings Form */}
       <form

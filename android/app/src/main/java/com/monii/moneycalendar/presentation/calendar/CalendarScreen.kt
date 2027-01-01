@@ -33,6 +33,7 @@ import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.DaySpendingSummary
 import com.monii.moneycalendar.presentation.components.MealPhotoArtwork
 import com.monii.moneycalendar.presentation.components.MoniiMascot
+import com.monii.moneycalendar.presentation.profile.SponsoredAdBannerCard
 import com.monii.moneycalendar.presentation.theme.*
 import com.monii.moneycalendar.util.formatCompactVnd
 import com.monii.moneycalendar.util.formatFullDate
@@ -58,6 +59,8 @@ fun CalendarScreen(
     onOpenDayDetail: (LocalDate) -> Unit,
     onOpenGallery: () -> Unit,
     onOpenBillsTab: () -> Unit,
+    hasVipAccess: Boolean = true,
+    onOpenVip: () -> Unit = {},
     viewModel: CalendarViewModel = hiltViewModel(),
     extrasViewModel: CalendarExtrasViewModel = hiltViewModel()
 ) {
@@ -461,6 +464,13 @@ fun CalendarScreen(
                     )
                 }
             }
+        }
+
+        if (!hasVipAccess) {
+            SponsoredAdBannerCard(
+                themeMode = LocalAppThemeMode.current,
+                onUpgradeClick = onOpenVip
+            )
         }
     }
 }

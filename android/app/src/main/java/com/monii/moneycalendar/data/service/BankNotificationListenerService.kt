@@ -144,17 +144,20 @@ class BankNotificationListenerService : NotificationListenerService() {
         if (BankAutoTrackPrefs.isDuplicate(applicationContext, dedupHash)) return
 
         val sign = if (parsed.type.name == "EXPENSE") "-" else "+"
-        BankAutoTrackPrefs.recordDetection(
-            applicationContext,
-            dedupHash,
-            "${parsed.title} ($sign${formatVnd(parsed.amountVnd)} · ${parsed.sourceLabel})"
-        )
 
         scope.launch {
             runCatching {
                 val entryPoint = EntryPointAccessors.fromApplication(
                     applicationContext,
                     BankListenerEntryPoint::class.java
+                )
+                if (!entryPoint.appPreferences().hasVipOrTrialAccess()) {
+                    return@launch
+                }
+                BankAutoTrackPrefs.recordDetection(
+                    applicationContext,
+                    dedupHash,
+                    "${parsed.title} ($sign${formatVnd(parsed.amountVnd)} · ${parsed.sourceLabel})"
                 )
                 val baseTx = Transaction(
                     id = UUID.randomUUID().toString(),

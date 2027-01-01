@@ -20,16 +20,23 @@ import com.google.firebase.auth.FirebaseAuthException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.UserProfileChangeRequest
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.monii.moneycalendar.BuildConfig
 import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.PromoCodeInfo
+import com.monii.moneycalendar.domain.model.SubscriptionInfo
+import com.monii.moneycalendar.domain.model.SubscriptionSource
+import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
+import com.monii.moneycalendar.domain.model.VipConstants
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
+import java.util.Date
 
 data class FirebaseUserProfile(
     val uid: String,
@@ -514,5 +521,248 @@ object TallyFirebase {
         val db = firestore(context) ?: return@runCatching
         db.collection("users").document(sanitizeId(uid))
             .collection("bills").document(sanitizeId(billId)).delete().await()
+    }
+
+    // ---------------------------------------------------------------------------
+    // VIP Subscription, 3-Day Free Trial & Admin Promo Codes
+    // ---------------------------------------------------------------------------
+    suspend fun checkIsAdmin(context: Context, profile: FirebaseUserProfile): Boolean {
+        if (!profile.emailVerified) return false
+        if (profile.email.equals(VipConstants.ADMIN_EMAIL, ignoreCase = true)) return true
+        return runCatching {
+            val db = firestore(context) ?: return@runCatching false
+            val snap = db.collection("admins").document(sanitizeId(profile.uid)).get().await()
+            snap.exists()
+        }.getOrDefault(false)
+    }
+
+    suspend fun ensureRemoteSubscription(
+        context: Context,
+        profile: FirebaseUserProfile
+    ): Result<SubscriptionInfo> = runCatching {
+        val nowMs = System.currentTimeMillis()
+        val defaultTrialEndMs = nowMs + VipConstants.TRIAL_DURATION_DAYS * VipConstants.DAY_MS
+        val db = firestore(context) ?: return@runCatching SubscriptionInfo(
+            uid = profile.uid,
+            tier = SubscriptionTier.FREE,
+            vipUntilMs = nowMs,
+            trialEndsAtMs = defaultTrialEndMs,
+            source = SubscriptionSource.TRIAL
+        )
+        val safeUid = sanitizeId(profile.uid)
+        val ref = db.collection("subscriptions").document(safeUid)
+        val snap = ref.get().await()
+        if (snap.exists()) {
+            return@runCatching SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.fromKey(snap.getString("tier")),
+                vipUntilMs = snap.getTimestamp("vipUntil")?.toDate()?.time ?: 0L,
+                trialEndsAtMs = snap.getTimestamp("trialEndsAt")?.toDate()?.time ?: 0L,
+                source = SubscriptionSource.fromKey(snap.getString("source")),
+                lastPromoCode = snap.getString("lastPromoCode")?.takeIf { it.isNotBlank() }
+            )
+        }
+        if (profile.emailVerified) {
+            val payload = hashMapOf<String, Any>(
+                "uid" to safeUid,
+                "tier" to SubscriptionTier.FREE.storageKey,
+                "vipUntil" to FieldValue.serverTimestamp(),
+                "trialEndsAt" to Timestamp(Date(defaultTrialEndMs)),
+                "source" to SubscriptionSource.TRIAL.storageKey,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+        }
+        SubscriptionInfo(
+            uid = safeUid,
+            tier = SubscriptionTier.FREE,
+            vipUntilMs = nowMs,
+            trialEndsAtMs = defaultTrialEndMs,
+            source = SubscriptionSource.TRIAL
+        )
+    }
+
+    suspend fun redeemPromoCode(
+        context: Context,
+        rawCode: String
+    ): Result<Pair<SubscriptionInfo, String>> = runCatching {
+        val user = auth(context)?.currentUser
+            ?: throw IllegalStateException("Vui lòng đăng nhập tài khoản để nhập mã khuyến mại.")
+        if (!user.isEmailVerified) {
+            throw IllegalStateException("Vui lòng xác minh email trước khi kích hoạt mã khuyến mại.")
+        }
+        val code = VipConstants.normalizePromoCode(rawCode)
+        if (!VipConstants.isValidPromoCodeFormat(code)) {
+            throw IllegalStateException("Mã khuyến mại gồm 4–32 ký tự in hoa, số, '-' hoặc '_'.")
+        }
+        val db = firestore(context)
+            ?: throw IllegalStateException("Firestore chưa sẵn sàng trên thiết bị này.")
+        val safeUid = sanitizeId(user.uid)
+        val subRef = db.collection("subscriptions").document(safeUid)
+        val promoRef = db.collection("promoCodes").document(code)
+        val redemptionRef = promoRef.collection("redemptions").document(safeUid)
+
+        val promoSnap = promoRef.get().await()
+        if (!promoSnap.exists()) {
+            throw IllegalStateException("Không tìm thấy mã khuyến mại này.")
+        }
+        val redemptionSnap = redemptionRef.get().await()
+        if (redemptionSnap.exists()) {
+            throw IllegalStateException("Tài khoản của bạn đã sử dụng mã này rồi.")
+        }
+        val active = promoSnap.getBoolean("active") ?: false
+        val usedCount = promoSnap.getLong("usedCount") ?: 0L
+        val maxUses = promoSnap.getLong("maxUses") ?: 0L
+        val durationDays = (promoSnap.getLong("durationDays") ?: 365L).coerceIn(1L, 3650L)
+        val expiresAtMs = promoSnap.getTimestamp("expiresAt")?.toDate()?.time ?: 0L
+        val planTier = SubscriptionTier.VIP_YEARLY
+        val nowMs = System.currentTimeMillis()
+
+        if (!active) throw IllegalStateException("Mã khuyến mại này đã tạm khóa.")
+        if (expiresAtMs <= nowMs) throw IllegalStateException("Mã khuyến mại này đã hết hạn.")
+        if (usedCount >= maxUses) throw IllegalStateException("Mã khuyến mại này đã hết lượt sử dụng.")
+
+        var subSnap = subRef.get().await()
+        if (!subSnap.exists()) {
+            val profile = user.toProfile(inferProvider(user))
+            ensureRemoteSubscription(context, profile).getOrThrow()
+            subSnap = subRef.get().await()
+        }
+        val existingVipMs = subSnap.getTimestamp("vipUntil")?.toDate()?.time ?: nowMs
+        val existingTrialMs = subSnap.getTimestamp("trialEndsAt")?.toDate()?.time
+            ?: (nowMs + VipConstants.TRIAL_DURATION_DAYS * VipConstants.DAY_MS)
+        val newVipMs = maxOf(existingVipMs, nowMs) + durationDays * VipConstants.DAY_MS
+
+        val batch = db.batch()
+        batch.update(
+            subRef,
+            mapOf(
+                "tier" to planTier.storageKey,
+                "vipUntil" to Timestamp(Date(newVipMs)),
+                "lastPromoCode" to code,
+                "source" to SubscriptionSource.PROMO.storageKey,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.update(
+            promoRef,
+            mapOf(
+                "usedCount" to usedCount + 1L,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.set(
+            redemptionRef,
+            mapOf(
+                "uid" to safeUid,
+                "code" to code,
+                "redeemedAt" to FieldValue.serverTimestamp()
+            )
+        )
+        batch.commit().await()
+
+        val updatedSub = SubscriptionInfo(
+            uid = safeUid,
+            tier = planTier,
+            vipUntilMs = newVipMs,
+            trialEndsAtMs = existingTrialMs,
+            source = SubscriptionSource.PROMO,
+            lastPromoCode = code
+        )
+        updatedSub to "Đã kích hoạt VIP $durationDays ngày từ mã $code!"
+    }
+
+    suspend fun listAdminPromoCodes(context: Context, adminUid: String): Result<List<PromoCodeInfo>> = runCatching {
+        val db = firestore(context) ?: return@runCatching emptyList()
+        val safeUid = sanitizeId(adminUid)
+        val snap = db.collection("promoCodes")
+            .whereEqualTo("createdBy", safeUid)
+            .limit(50)
+            .get()
+            .await()
+        snap.documents.mapNotNull { doc ->
+            runCatching {
+                PromoCodeInfo(
+                    code = doc.getString("code") ?: doc.id,
+                    planTier = SubscriptionTier.VIP_YEARLY,
+                    durationDays = (doc.getLong("durationDays") ?: 365L).toInt(),
+                    maxUses = (doc.getLong("maxUses") ?: 1L).toInt(),
+                    usedCount = (doc.getLong("usedCount") ?: 0L).toInt(),
+                    active = doc.getBoolean("active") ?: true,
+                    expiresAtMs = doc.getTimestamp("expiresAt")?.toDate()?.time ?: 0L,
+                    note = doc.getString("note"),
+                    createdBy = doc.getString("createdBy").orEmpty()
+                )
+            }.getOrNull()
+        }.sortedByDescending { it.expiresAtMs }
+    }
+
+    suspend fun createAdminPromoCode(
+        context: Context,
+        adminUid: String,
+        rawCode: String,
+        durationDays: Int,
+        maxUses: Int,
+        validDays: Int,
+        note: String?
+    ): Result<PromoCodeInfo> = runCatching {
+        val db = firestore(context)
+            ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val code = VipConstants.normalizePromoCode(rawCode)
+        if (!VipConstants.isValidPromoCodeFormat(code)) {
+            throw IllegalStateException("Mã phải dài 4–32 ký tự (A–Z, 0–9, '-', '_').")
+        }
+        val safeDuration = durationDays.coerceIn(1, 3650)
+        val safeMaxUses = maxUses.coerceIn(1, 10000)
+        val safeValidDays = validDays.coerceIn(1, 365)
+        val expiresAtMs = System.currentTimeMillis() + safeValidDays.toLong() * VipConstants.DAY_MS
+        val safeUid = sanitizeId(adminUid)
+        val cleanNote = note?.trim()?.take(120)?.takeIf { it.isNotBlank() }
+
+        val ref = db.collection("promoCodes").document(code)
+        val existing = ref.get().await()
+        if (existing.exists()) {
+            throw IllegalStateException("Mã $code đã tồn tại. Hãy chọn mã khác.")
+        }
+        val payload = hashMapOf<String, Any>(
+            "code" to code,
+            "planTier" to SubscriptionTier.VIP_YEARLY.storageKey,
+            "durationDays" to safeDuration.toLong(),
+            "maxUses" to safeMaxUses.toLong(),
+            "usedCount" to 0L,
+            "active" to true,
+            "expiresAt" to Timestamp(Date(expiresAtMs)),
+            "createdBy" to safeUid,
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (cleanNote != null) payload["note"] = cleanNote
+        ref.set(payload).await()
+        PromoCodeInfo(
+            code = code,
+            planTier = SubscriptionTier.VIP_YEARLY,
+            durationDays = safeDuration,
+            maxUses = safeMaxUses,
+            usedCount = 0,
+            active = true,
+            expiresAtMs = expiresAtMs,
+            note = cleanNote,
+            createdBy = safeUid
+        )
+    }
+
+    suspend fun toggleAdminPromoActive(context: Context, code: String, active: Boolean): Result<Unit> = runCatching {
+        val db = firestore(context) ?: return@runCatching
+        val normalized = VipConstants.normalizePromoCode(code)
+        db.collection("promoCodes").document(normalized)
+            .update(mapOf("active" to active, "updatedAt" to FieldValue.serverTimestamp()))
+            .await()
+    }
+
+    suspend fun deleteAdminPromoCode(context: Context, code: String): Result<Unit> = runCatching {
+        val db = firestore(context) ?: return@runCatching
+        val normalized = VipConstants.normalizePromoCode(code)
+        db.collection("promoCodes").document(normalized).delete().await()
     }
 }
