@@ -491,9 +491,10 @@ fun MoniiNavGraph(
             }
         }
 
-        // Floating Dual Quick-Add Buttons (Camera & Mic) — hidden on Stats Map tab to avoid overlapping summary card
+        // Floating Dual Quick-Add Buttons (Camera & Mic) — hidden on Stats Map tab and Profile tab to avoid overlapping controls
         val onStatsRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Stats.route } == true
-        if (!(onStatsRoute && isStatsMapActive)) {
+        val onProfileRoute = currentDest?.hierarchy?.any { it.route == MoniiRoute.Profile.route } == true
+        if (!(onStatsRoute && isStatsMapActive) && !onProfileRoute) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

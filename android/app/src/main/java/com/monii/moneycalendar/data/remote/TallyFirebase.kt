@@ -792,8 +792,8 @@ object TallyFirebase {
 
     suspend fun listAdminManagedUsers(context: Context): Result<List<AdminManagedUser>> = runCatching {
         val db = firestore(context) ?: return@runCatching emptyList()
-        val usersSnap = db.collection("users").whereGreaterThan("uid", "").limit(100).get().await()
-        val subsSnap = db.collection("subscriptions").whereGreaterThan("uid", "").limit(100).get().await()
+        val usersSnap = db.collection("users").limit(100).get().await()
+        val subsSnap = db.collection("subscriptions").limit(100).get().await()
 
         val subMap = mutableMapOf<String, SubscriptionInfo>()
         for (doc in subsSnap.documents) {
@@ -1165,7 +1165,6 @@ object TallyFirebase {
     suspend fun listAllPaymentOrders(context: Context): Result<List<PaymentOrderInfo>> = runCatching {
         val db = firestore(context) ?: return@runCatching emptyList()
         val snap = db.collection("paymentOrders")
-            .whereGreaterThan("uid", "")
             .limit(100)
             .get()
             .await()

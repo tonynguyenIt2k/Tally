@@ -141,6 +141,7 @@ fun VipAndPromoCard(
     myOrders: List<PaymentOrderInfo>,
     themeMode: AppThemeMode,
     isCloudVerified: Boolean,
+    isAdmin: Boolean = false,
     isBusy: Boolean,
     statusMessage: String?,
     errorMessage: String?,
@@ -154,6 +155,22 @@ fun VipAndPromoCard(
     var promoInput by remember { mutableStateOf("") }
     var selectedPlan by remember { mutableStateOf(SubscriptionTier.VIP_LIFETIME) }
     var copiedKey by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+
+    if (showQrScanner) {
+        PromoQrScannerDialog(
+            themeMode = themeMode,
+            onDismiss = { showQrScanner = false },
+            onCodeDetected = { scannedCode ->
+                showQrScanner = false
+                promoInput = scannedCode
+                if (isCloudVerified) {
+                    onRedeemCode(scannedCode)
+                    promoInput = ""
+                }
+            }
+        )
+    }
 
     val activePendingOrder = remember(myOrders) {
         myOrders.firstOrNull { it.status == "PENDING" }
@@ -190,6 +207,11 @@ fun VipAndPromoCard(
     }
 
     val (badgeBg, badgeFg, badgeText) = when {
+        isAdmin -> Triple(
+            if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
+            if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
+            "Quản lý · Trọn đời"
+        )
         entitlement.isLifetime -> Triple(
             if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
             if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
@@ -213,6 +235,7 @@ fun VipAndPromoCard(
     }
 
     val subtitleText = when {
+        isAdmin -> "Toàn quyền miễn phí vĩnh viễn · Không cần gia hạn"
         entitlement.isLifetime -> "Đã kích hoạt trọn đời · Không cần gia hạn"
         entitlement.status == EntitlementStatus.VIP -> "Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}"
         entitlement.status == EntitlementStatus.TRIAL -> "Dùng thử free 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}"
@@ -248,7 +271,7 @@ fun VipAndPromoCard(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "Tally VIP",
+                        text = if (isAdmin) "Tài khoản Quản lý" else "Tally VIP",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -289,7 +312,7 @@ fun VipAndPromoCard(
             }
 
             // 2-Plan VietQR Bank Transfer Checkout
-            if (!entitlement.isLifetime) {
+            if (!isAdmin && !entitlement.isLifetime) {
                 HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
                 Text(
                     text = "Đăng ký & Chuyển khoản VietQR",
@@ -474,7 +497,7 @@ fun VipAndPromoCard(
                 }
             }
 
-            if (myOrders.isNotEmpty()) {
+            if (!isAdmin && myOrders.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = "Lịch sử đơn của bạn",
@@ -516,45 +539,85 @@ fun VipAndPromoCard(
                 }
             }
 
-            HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = promoInput,
-                    onValueChange = { promoInput = it.uppercase().take(32) },
-                    label = { Text("Mã khuyến mại VIP") },
-                    placeholder = { Text("TALLY-XXXXXX") },
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                Button(
-                    onClick = {
-                        val trimmed = promoInput.trim()
-                        if (trimmed.isNotBlank()) {
-                            onRedeemCode(trimmed)
-                            promoInput = ""
-                        }
-                    },
-                    enabled = !isBusy && isCloudVerified && promoInput.trim().length >= 4,
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.height(52.dp)
+            if (isAdmin) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (themeMode.isDark) Color(0xFF3A301A).copy(alpha = 0.7f) else Color(0xFFFBF2DA))
+                        .border(
+                            1.dp,
+                            if (themeMode.isDark) Color(0xFF5C4B24) else Color(0xFFE6CFA0),
+                            RoundedCornerShape(12.dp)
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Text(if (isBusy) "..." else "Áp dụng", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Tài khoản quản trị được mở sẵn toàn bộ tính năng VIP không quảng cáo & tự ghi chuyển khoản — không cần gia hạn hay nhập mã kích hoạt.",
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212)
+                    )
                 }
-            }
+            } else {
+                HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
 
-            if (!isCloudVerified) {
-                Text(
-                    text = "Đăng nhập & xác minh email để chuyển khoản hoặc nhập mã VIP.",
-                    fontSize = 10.5.sp,
-                    color = if (themeMode.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = promoInput,
+                        onValueChange = { promoInput = it.uppercase().take(32) },
+                        label = { Text("Mã khuyến mại VIP") },
+                        placeholder = { Text("TALLY-XXXXXX") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilledTonalIconButton(
+                        onClick = { showQrScanner = true },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = palette.primarySoftBg,
+                            contentColor = palette.primarySoftText
+                        ),
+                        modifier = Modifier.size(52.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.QrCodeScanner,
+                            contentDescription = "Quét QR mã quà tặng",
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            val trimmed = promoInput.trim()
+                            if (trimmed.isNotBlank()) {
+                                onRedeemCode(trimmed)
+                                promoInput = ""
+                            }
+                        },
+                        enabled = !isBusy && isCloudVerified && promoInput.trim().length >= 4,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        modifier = Modifier.height(52.dp)
+                    ) {
+                        Text(if (isBusy) "..." else "Áp dụng", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (!isCloudVerified) {
+                    Text(
+                        text = "Đăng nhập & xác minh email để chuyển khoản hoặc nhập mã VIP.",
+                        fontSize = 10.5.sp,
+                        color = if (themeMode.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
+                    )
+                }
             }
             if (!statusMessage.isNullOrBlank()) {
                 Text(
@@ -687,6 +750,15 @@ fun AdminPromoManagerCard(
     var validDays by remember { mutableStateOf("30") }
     var note by remember { mutableStateOf("") }
     var copiedCode by remember { mutableStateOf<String?>(null) }
+    var qrDisplayPromo by remember { mutableStateOf<PromoCodeInfo?>(null) }
+
+    qrDisplayPromo?.let { targetPromo ->
+        PromoQrDisplayDialog(
+            promo = targetPromo,
+            themeMode = themeMode,
+            onDismiss = { qrDisplayPromo = null }
+        )
+    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -877,9 +949,20 @@ fun AdminPromoManagerCard(
                                 }
                             }
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                IconButton(
+                                    onClick = { qrDisplayPromo = item },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.QrCode2,
+                                        contentDescription = "Hiện mã QR quà tặng",
+                                        tint = palette.primarySoftText,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

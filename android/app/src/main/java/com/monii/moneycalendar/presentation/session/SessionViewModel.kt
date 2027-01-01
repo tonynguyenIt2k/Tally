@@ -137,8 +137,8 @@ class SessionViewModel @Inject constructor(
             currentMonth = month,
             selectedDate = date,
             activeTourStep = tourStep,
-            hasVipAccess = VipConstants.evaluateEntitlement(user.subscription).hasAccess,
-            isAccountLocked = user.subscription.isLocked,
+            hasVipAccess = user.isAdmin || VipConstants.evaluateEntitlement(user.subscription).hasAccess,
+            isAccountLocked = !user.isAdmin && user.subscription.isLocked,
             accountLockReason = user.subscription.lockReason
         )
     }.stateIn(
@@ -156,7 +156,7 @@ class SessionViewModel @Inject constructor(
             authProvider = prefs.userState.value.authProvider,
             emailVerified = prefs.userState.value.emailVerified,
             hasVipAccess = prefs.hasVipOrTrialAccess(),
-            isAccountLocked = prefs.userState.value.subscription.isLocked,
+            isAccountLocked = !prefs.userState.value.isAdmin && prefs.userState.value.subscription.isLocked,
             accountLockReason = prefs.userState.value.subscription.lockReason
         )
     )

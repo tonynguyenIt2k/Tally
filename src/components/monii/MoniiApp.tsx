@@ -830,7 +830,7 @@ export function MoniiApp() {
                       onOpenGallery={() => setShowGallerySheet(true)}
                       onToggleBillPaid={handleToggleBillPaid}
                       onOpenBillsTab={() => setTab('BILLS')}
-                      hasVipAccess={evaluateEntitlement(subscription).hasAccess}
+                      hasVipAccess={isAdmin || evaluateEntitlement(subscription).hasAccess}
                       onOpenVip={() => setTab('PROFILE')}
                     />
                   )}
@@ -963,6 +963,8 @@ export function MoniiApp() {
                         setAdminUsersLoading(true);
                         try {
                           setAdminUsers(await listAdminManagedUsers());
+                        } catch (err) {
+                          showToast(err instanceof Error ? err.message : 'Không tải được danh sách người dùng.');
                         } finally {
                           setAdminUsersLoading(false);
                         }

@@ -158,23 +158,27 @@ class ProfileViewModel @Inject constructor(
                     isUsersLoading = true,
                     isOrdersLoading = true
                 )
-                val codes = withContext(Dispatchers.IO) {
-                    TallyFirebase.listAdminPromoCodes(appContext, profile.uid).getOrDefault(emptyList())
+                val codesRes = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminPromoCodes(appContext, profile.uid)
                 }
-                val users = withContext(Dispatchers.IO) {
-                    TallyFirebase.listAdminManagedUsers(appContext).getOrDefault(emptyList())
+                val usersRes = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminManagedUsers(appContext)
                 }
-                val allOrders = withContext(Dispatchers.IO) {
-                    TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+                val allOrdersRes = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAllPaymentOrders(appContext)
                 }
+                val adminLoadError = usersRes.exceptionOrNull()?.let { "Lỗi tải danh sách user: ${it.message ?: "không rõ"}" }
+                    ?: allOrdersRes.exceptionOrNull()?.let { "Lỗi tải đơn chuyển khoản: ${it.message ?: "không rõ"}" }
+                    ?: codesRes.exceptionOrNull()?.let { "Lỗi tải mã khuyến mại: ${it.message ?: "không rõ"}" }
                 vipFlow.value = vipFlow.value.copy(
                     billingConfig = config,
                     myOrders = myOrders,
-                    adminPromoCodes = codes,
-                    adminUsers = users,
-                    adminOrders = allOrders,
+                    adminPromoCodes = codesRes.getOrDefault(emptyList()),
+                    adminUsers = usersRes.getOrDefault(emptyList()),
+                    adminOrders = allOrdersRes.getOrDefault(emptyList()),
                     isUsersLoading = false,
-                    isOrdersLoading = false
+                    isOrdersLoading = false,
+                    error = adminLoadError
                 )
             } else {
                 vipFlow.value = vipFlow.value.copy(
@@ -267,11 +271,18 @@ class ProfileViewModel @Inject constructor(
     fun refreshAdminOrders() {
         if (!prefs.userState.value.isAdmin) return
         viewModelScope.launch {
-            vipFlow.value = vipFlow.value.copy(isOrdersLoading = true)
-            val allOrders = withContext(Dispatchers.IO) {
-                TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+            vipFlow.value = vipFlow.value.copy(isOrdersLoading = true, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.listAllPaymentOrders(appContext)
             }
-            vipFlow.value = vipFlow.value.copy(adminOrders = allOrders, isOrdersLoading = false)
+            result.onSuccess { allOrders ->
+                vipFlow.value = vipFlow.value.copy(adminOrders = allOrders, isOrdersLoading = false)
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isOrdersLoading = false,
+                    error = "Lỗi tải đơn chuyển khoản: ${err.message ?: "không rõ"}"
+                )
+            }
         }
     }
 
@@ -339,11 +350,18 @@ class ProfileViewModel @Inject constructor(
     fun refreshAdminUsers() {
         if (!prefs.userState.value.isAdmin) return
         viewModelScope.launch {
-            vipFlow.value = vipFlow.value.copy(isUsersLoading = true)
-            val users = withContext(Dispatchers.IO) {
-                TallyFirebase.listAdminManagedUsers(appContext).getOrDefault(emptyList())
+            vipFlow.value = vipFlow.value.copy(isUsersLoading = true, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.listAdminManagedUsers(appContext)
             }
-            vipFlow.value = vipFlow.value.copy(adminUsers = users, isUsersLoading = false)
+            result.onSuccess { users ->
+                vipFlow.value = vipFlow.value.copy(adminUsers = users, isUsersLoading = false)
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isUsersLoading = false,
+                    error = "Lỗi tải danh sách user: ${err.message ?: "không rõ"}"
+                )
+            }
         }
     }
 

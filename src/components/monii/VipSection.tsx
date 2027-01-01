@@ -6,6 +6,8 @@ import {
   Gift,
   KeyRound,
   Plus,
+  QrCode,
+  ScanLine,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -25,6 +27,8 @@ import { evaluateEntitlement, normalizePromoCode } from '../../lib/subscriptionS
 import { AdminUsersPanel } from './AdminUsersPanel';
 import { BillingCheckoutPanel } from './BillingCheckoutPanel';
 import { AdminBillingPanel } from './AdminBillingPanel';
+import { PromoQrScannerModal } from './PromoQrScannerModal';
+import { PromoQrDisplayModal } from './PromoQrDisplayModal';
 
 interface VipSectionProps {
   subscription: SubscriptionInfo | null;
@@ -149,6 +153,8 @@ export function VipSection({
   const [promoInput, setPromoInput] = useState('');
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [redeemFeedback, setRedeemFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [showQrScanner, setShowQrScanner] = useState(false);
+  const [qrDisplayPromo, setQrDisplayPromo] = useState<PromoCodeInfo | null>(null);
 
   const [adminTab, setAdminTab] = useState<'USERS' | 'ORDERS' | 'PROMOS'>('USERS');
   const [newCode, setNewCode] = useState(() => generateRandomCode());
@@ -160,13 +166,12 @@ export function VipSection({
   const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState<string | null>(null);
 
-  const handleRedeem = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!promoInput.trim()) return;
+  const redeemCodeValue = async (rawCode: string) => {
+    if (!rawCode.trim()) return;
     setRedeemBusy(true);
     setRedeemFeedback(null);
     try {
-      const msg = await onRedeemCode(promoInput);
+      const msg = await onRedeemCode(rawCode);
       setRedeemFeedback({ ok: true, text: msg });
       setPromoInput('');
     } catch (err) {
@@ -177,6 +182,24 @@ export function VipSection({
     } finally {
       setRedeemBusy(false);
     }
+  };
+
+  const handleRedeem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await redeemCodeValue(promoInput);
+  };
+
+  const handleQrDetected = (code: string) => {
+    setShowQrScanner(false);
+    setPromoInput(code);
+    if (!isCloudVerified) {
+      setRedeemFeedback({
+        ok: false,
+        text: `Đã quét mã ${code}. Vui lòng đăng nhập & xác minh email để quy đổi.`,
+      });
+      return;
+    }
+    void redeemCodeValue(code);
   };
 
   const handleCreate = async (e: React.FormEvent) => {
@@ -211,14 +234,15 @@ export function VipSection({
     }
   };
 
-  const badgeLabel =
-    entitlement.isLifetime
-      ? 'VIP · Vĩnh viễn'
-      : entitlement.status === 'VIP'
-      ? `VIP · Còn ${entitlement.daysLeft} ngày`
-      : entitlement.status === 'TRIAL'
-      ? `Dùng thử · Còn ${entitlement.daysLeft} ngày`
-      : 'Gói Miễn phí';
+  const badgeLabel = isAdmin
+    ? 'Quản lý · Trọn đời'
+    : entitlement.isLifetime
+    ? 'VIP · Vĩnh viễn'
+    : entitlement.status === 'VIP'
+    ? `VIP · Còn ${entitlement.daysLeft} ngày`
+    : entitlement.status === 'TRIAL'
+    ? `Dùng thử · Còn ${entitlement.daysLeft} ngày`
+    : 'Gói Miễn phí';
 
   return (
     <div className="space-y-4">
@@ -231,10 +255,12 @@ export function VipSection({
             </div>
             <div className="min-w-0">
               <h3 className="text-[13.5px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] truncate">
-                Tally VIP · 89k/tháng · 299k trọn đời
+                {isAdmin ? 'Tài khoản Quản lý' : 'Tally VIP · 89k/tháng · 299k trọn đời'}
               </h3>
               <p className="text-[11px] text-[#66786F] dark:text-[#96ACA0]">
-                {entitlement.isLifetime
+                {isAdmin
+                  ? 'Toàn quyền sử dụng miễn phí vĩnh viễn · Không cần gia hạn'
+                  : entitlement.isLifetime
                   ? 'Đã kích hoạt gói VIP Vĩnh viễn'
                   : entitlement.status === 'VIP'
                   ? `Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}`
@@ -246,7 +272,7 @@ export function VipSection({
           </div>
           <span
             className={`px-2.5 py-1 rounded-full text-[10px] font-bold shrink-0 ${
-              entitlement.status === 'VIP'
+              isAdmin || entitlement.status === 'VIP'
                 ? 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]'
                 : entitlement.status === 'TRIAL'
                 ? 'bg-[#E7F1E8] text-[#28543A] dark:bg-[#243B2E] dark:text-[#A8DFBA]'
@@ -276,54 +302,73 @@ export function VipSection({
           </li>
         </ul>
 
-        <BillingCheckoutPanel
-          billingConfig={billingConfig}
-          myOrders={myOrders}
-          isCloudVerified={isCloudVerified}
-          onCreateOrder={onCreateOrder}
-          onCheckStatus={onCheckOrderStatus}
-        />
-
-        {/* Promo Code Redemption */}
-        <form onSubmit={(e) => void handleRedeem(e)} className="space-y-2 pt-2 border-t border-[#EDF2EE] dark:border-[#283630]">
-          <label className="block text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
-            Nhập mã khuyến mại / kích hoạt VIP
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={promoInput}
-              onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-              maxLength={32}
-              placeholder="VD: TALLY-XXXXXX"
-              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12.5px] font-bold tracking-wide text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
-            />
-            <button
-              type="submit"
-              disabled={redeemBusy || !isCloudVerified || !promoInput.trim()}
-              className="px-3.5 py-2 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[12px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
-            >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>{redeemBusy ? '...' : 'Áp dụng'}</span>
-            </button>
+        {isAdmin ? (
+          <div className="rounded-xl bg-[#EEF4EF] dark:bg-[#222F29] px-3 py-2.5 text-[11px] text-[#28543A] dark:text-[#A8DFBA] font-semibold">
+            Tài khoản quản trị được mở sẵn toàn bộ tính năng VIP không quảng cáo & tự ghi chuyển khoản — không cần gia hạn hay nhập mã kích hoạt.
           </div>
-          {!isCloudVerified && (
-            <p className="text-[10.5px] text-[#B45309] dark:text-[#FCD34D]">
-              Đăng nhập & xác minh email để nhập mã khuyến mại VIP đồng bộ đám mây.
-            </p>
-          )}
-          {redeemFeedback && (
-            <p
-              className={`text-[11px] font-semibold ${
-                redeemFeedback.ok
-                  ? 'text-[#15803D] dark:text-[#86EFAC]'
-                  : 'text-[#B91C1C] dark:text-[#FCA5A5]'
-              }`}
-            >
-              {redeemFeedback.text}
-            </p>
-          )}
-        </form>
+        ) : (
+          <>
+            <BillingCheckoutPanel
+              billingConfig={billingConfig}
+              myOrders={myOrders}
+              isCloudVerified={isCloudVerified}
+              onCreateOrder={onCreateOrder}
+              onCheckStatus={onCheckOrderStatus}
+            />
+
+            {/* Promo Code Redemption */}
+            <form onSubmit={(e) => void handleRedeem(e)} className="space-y-2 pt-2 border-t border-[#EDF2EE] dark:border-[#283630]">
+              <label className="block text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+                Nhập mã khuyến mại / kích hoạt VIP
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={promoInput}
+                  onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
+                  maxLength={32}
+                  placeholder="VD: TALLY-XXXXXX"
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12.5px] font-bold tracking-wide text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowQrScanner(true)}
+                  disabled={redeemBusy}
+                  title="Quét QR mã quà tặng"
+                  aria-label="Quét QR mã quà tặng"
+                  className="px-2.5 py-2 rounded-xl bg-[#EEF4EF] dark:bg-[#24322B] text-[#28543A] dark:text-[#A8DFBA] text-[12px] font-bold flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <ScanLine className="w-4 h-4" />
+                  <span className="hidden sm:inline">Quét QR</span>
+                </button>
+                <button
+                  type="submit"
+                  disabled={redeemBusy || !isCloudVerified || !promoInput.trim()}
+                  className="px-3.5 py-2 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[12px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{redeemBusy ? '...' : 'Áp dụng'}</span>
+                </button>
+              </div>
+              {!isCloudVerified && (
+                <p className="text-[10.5px] text-[#B45309] dark:text-[#FCD34D]">
+                  Đăng nhập & xác minh email để nhập mã khuyến mại VIP đồng bộ đám mây.
+                </p>
+              )}
+              {redeemFeedback && (
+                <p
+                  className={`text-[11px] font-semibold ${
+                    redeemFeedback.ok
+                      ? 'text-[#15803D] dark:text-[#86EFAC]'
+                      : 'text-[#B91C1C] dark:text-[#FCA5A5]'
+                  }`}
+                >
+                  {redeemFeedback.text}
+                </p>
+              )}
+            </form>
+          </>
+        )}
       </section>
 
       {/* Manager Console (Admin only): Users & Promo Codes */}
@@ -547,6 +592,15 @@ export function VipSection({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
+                        onClick={() => setQrDisplayPromo(item)}
+                        title="Hiện mã QR quà tặng"
+                        aria-label={`Hiện mã QR ${item.code}`}
+                        className="w-7 h-7 rounded-lg bg-white dark:bg-[#1A2420] flex items-center justify-center text-[#2E5D40] dark:text-[#8ED19C] cursor-pointer"
+                      >
+                        <QrCode className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => void handleCopy(item.code)}
                         title="Sao chép mã"
                         className="w-7 h-7 rounded-lg bg-white dark:bg-[#1A2420] flex items-center justify-center text-[#31443A] dark:text-[#CFE1D6] cursor-pointer"
@@ -581,6 +635,20 @@ export function VipSection({
             </>
           )}
         </section>
+      )}
+
+      {showQrScanner && (
+        <PromoQrScannerModal
+          onClose={() => setShowQrScanner(false)}
+          onDetected={handleQrDetected}
+        />
+      )}
+
+      {qrDisplayPromo && (
+        <PromoQrDisplayModal
+          promo={qrDisplayPromo}
+          onClose={() => setQrDisplayPromo(null)}
+        />
       )}
     </div>
   );

@@ -78,6 +78,10 @@ export function AdminUsersPanel({
     let locked = 0;
     const nowMs = Date.now();
     for (const u of users) {
+      if (u.uid === currentAdminUid) {
+        vip += 1;
+        continue;
+      }
       if (u.subscription?.isLocked) {
         locked += 1;
         continue;
@@ -87,7 +91,7 @@ export function AdminUsersPanel({
       else if (ent.status === 'TRIAL') trial += 1;
     }
     return { total: users.length, vip, trial, locked };
-  }, [users]);
+  }, [users, currentAdminUid]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -223,7 +227,9 @@ export function AdminUsersPanel({
             const busy = busyUid === user.uid;
             const showLockForm = lockingUid === user.uid;
 
-            const planBadge = !sub
+            const planBadge = isSelf
+              ? { text: 'Quản lý', cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
+              : !sub
               ? { text: 'Chưa có gói', cls: 'bg-[#EEF2F0] text-[#5B6862] dark:bg-[#26312C] dark:text-[#9BB0A5]' }
               : ent.isLifetime
               ? { text: 'Vĩnh viễn', cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
@@ -383,7 +389,7 @@ export function AdminUsersPanel({
                     <Crown className="w-3 h-3" />
                     <span>Vĩnh viễn</span>
                   </button>
-                  {sub && (ent.status === 'VIP' || ent.status === 'TRIAL') && (
+                  {!isSelf && sub && (ent.status === 'VIP' || ent.status === 'TRIAL') && (
                     <button
                       type="button"
                       disabled={busy}

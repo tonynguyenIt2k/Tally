@@ -196,7 +196,7 @@ class AppPreferences @Inject constructor(
     }
 
     fun hasVipOrTrialAccess(): Boolean {
-        return VipConstants.evaluateEntitlement(_userState.value.subscription).hasAccess
+        return _userState.value.isAdmin || VipConstants.evaluateEntitlement(_userState.value.subscription).hasAccess
     }
 
     fun setTourCompleted(completed: Boolean) {

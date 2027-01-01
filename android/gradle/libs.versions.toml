@@ -21,6 +21,7 @@ googleid = "1.1.1"
 camerax = "1.4.1"
 guava = "33.3.1-android"
 osmdroid = "6.1.20"
+zxing = "3.5.3"
 junit = "4.13.2"
 mockk = "1.13.13"
 turbine = "1.2.0"
@@ -69,6 +70,7 @@ camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycle", versi
 camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 guava-android = { group = "com.google.guava", name = "guava", version.ref = "guava" }
 osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 mockk = { group = "io.mockk", name = "mockk", version.ref = "mockk" }

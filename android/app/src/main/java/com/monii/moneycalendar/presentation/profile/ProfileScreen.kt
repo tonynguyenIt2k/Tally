@@ -137,6 +137,7 @@ fun ProfileScreen(
     val palette = currentMoniiPalette(themeMode)
     val cardBorder = palette.cardBorder
     val entitlement = VipConstants.evaluateEntitlement(state.subscription)
+    val hasFullVip = state.isAdmin || entitlement.hasAccess
     val isCloudVerified = !state.isGuestMode && state.emailVerified
 
     Column(
@@ -218,6 +219,7 @@ fun ProfileScreen(
             myOrders = state.myOrders,
             themeMode = themeMode,
             isCloudVerified = isCloudVerified,
+            isAdmin = state.isAdmin,
             isBusy = state.isVipBusy,
             statusMessage = state.vipMessage,
             errorMessage = state.vipError,
@@ -497,14 +499,14 @@ fun ProfileScreen(
                         }
                         Text(
                             text = when {
-                                !entitlement.hasAccess -> "Cần gói VIP 89k/năm (hoặc dùng thử 3 ngày)"
+                                !hasFullVip -> "Cần gói VIP (hoặc dùng thử 3 ngày)"
                                 !notifAccessGranted -> "Chưa cấp quyền đọc thông báo"
                                 autoTrackEnabled -> "Đang hoạt động · Đã tự ghi $autoDetectedCount giao dịch"
                                 else -> "Đang tắt tạm thời"
                             },
                             fontSize = 11.sp,
                             color = when {
-                                !entitlement.hasAccess -> if (isDarkTheme) AmberWarningDark else AmberWarning
+                                !hasFullVip -> if (isDarkTheme) AmberWarningDark else AmberWarning
                                 !notifAccessGranted -> if (isDarkTheme) AmberWarningDark else AmberWarning
                                 autoTrackEnabled -> palette.primarySoftText
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -513,10 +515,10 @@ fun ProfileScreen(
                         )
                     }
                     Switch(
-                        checked = entitlement.hasAccess && autoTrackEnabled && notifAccessGranted,
-                        enabled = entitlement.hasAccess,
+                        checked = hasFullVip && autoTrackEnabled && notifAccessGranted,
+                        enabled = hasFullVip,
                         onCheckedChange = { checked ->
-                            if (!entitlement.hasAccess) return@Switch
+                            if (!hasFullVip) return@Switch
                             if (!notifAccessGranted) {
                                 runCatching {
                                     context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

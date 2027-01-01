@@ -140,6 +140,9 @@ dependencies {
     // Interactive Spending Bubble Map (OpenStreetMap — no API key required)
     implementation(libs.osmdroid.android)
 
+    // Offline QR Gift Code Generation & Scanning (CameraX + Gallery)
+    implementation(libs.zxing.core)
+
     // Unit Testing — JUnit4 + MockK + Coroutines Test + Turbine
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

@@ -51,6 +51,50 @@ export function isValidPromoCodeFormat(code: string): boolean {
   return PROMO_CODE_RE.test(code);
 }
 
+export function buildPromoQrPayload(code: string): string {
+  return `tally://promo/${normalizePromoCode(code)}`;
+}
+
+export function extractPromoCodeFromQr(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+
+  // 1. tally://promo/CODE
+  const schemeMatch = trimmed.match(/^tally:\/\/promo\/([A-Za-z0-9_-]{4,32})(?:[/?#]|$)/i);
+  if (schemeMatch?.[1]) {
+    const code = normalizePromoCode(schemeMatch[1]);
+    return isValidPromoCodeFormat(code) ? code : null;
+  }
+
+  // 2. URL with ?promo=CODE or ?code=CODE or /promo/CODE (never navigated to)
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const url = new URL(trimmed);
+      const param = url.searchParams.get('promo') || url.searchParams.get('code');
+      if (param) {
+        const code = normalizePromoCode(param);
+        if (isValidPromoCodeFormat(code)) return code;
+      }
+      const pathMatch = url.pathname.match(/\/promo\/([A-Za-z0-9_-]{4,32})(?:\/|$)/i);
+      if (pathMatch?.[1]) {
+        const code = normalizePromoCode(pathMatch[1]);
+        if (isValidPromoCodeFormat(code)) return code;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // 3. Plain raw promo code (strict match so random text isn't accepted)
+  if (/^[A-Za-z0-9_-]{4,32}$/.test(trimmed)) {
+    const code = normalizePromoCode(trimmed);
+    return isValidPromoCodeFormat(code) ? code : null;
+  }
+
+  return null;
+}
+
 export function getGuestTrialSubscription(): SubscriptionInfo {
   let startedAt = Date.now();
   try {
@@ -420,8 +464,8 @@ export async function deleteAdminPromoCode(code: string): Promise<void> {
 export async function listAdminManagedUsers(): Promise<AdminManagedUser[]> {
   try {
     const [usersSnap, subsSnap] = await Promise.all([
-      getDocs(query(collection(db, 'users'), where('uid', '>', ''), limit(100))),
-      getDocs(query(collection(db, 'subscriptions'), where('uid', '>', ''), limit(100))),
+      getDocs(query(collection(db, 'users'), limit(100))),
+      getDocs(query(collection(db, 'subscriptions'), limit(100))),
     ]);
 
     const subMap = new Map<string, SubscriptionInfo>();
@@ -846,7 +890,6 @@ export async function listAllPaymentOrders(): Promise<PaymentOrderInfo[]> {
   try {
     const q = query(
       collection(db, 'paymentOrders'),
-      where('uid', '>', ''),
       limit(100)
     );
     const snap = await getDocs(q);

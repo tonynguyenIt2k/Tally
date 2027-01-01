@@ -454,10 +454,8 @@ service cloud.firestore {
       allow get: if isValidId(orderId) && isVerified() && (
         isAdmin() || existing().uid == request.auth.uid
       );
-      allow list: if isVerified() && (
-        (isAdmin() && resource.data.uid is string)
-        || resource.data.uid == request.auth.uid
-      );
+      allow list: if isAdmin()
+        || (isVerified() && resource.data.uid == request.auth.uid);
 
       allow create: if isValidId(orderId)
         && isVerified()
@@ -495,7 +493,7 @@ service cloud.firestore {
     // Isolated VIP subscription, 3-day trial & lock status per user
     match /subscriptions/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow list: if isAdmin();
 
       allow create: if isValidId(userId)
         && isVerified()
@@ -611,7 +609,7 @@ service cloud.firestore {
     match /users/{userId} {
       // Strictly owner or verified admin read to isolate PII (email)
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if isAdmin() && resource.data.uid is string;
+      allow list: if isAdmin();
 
       allow create: if isValidId(userId)
         && isOwner(userId)

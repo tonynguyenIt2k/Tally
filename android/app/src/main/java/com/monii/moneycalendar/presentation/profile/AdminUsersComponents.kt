@@ -81,13 +81,15 @@ fun AdminUsersManagerCard(
     var lockDialogTarget by remember { mutableStateOf<AdminManagedUser?>(null) }
     var lockReasonInput by remember { mutableStateOf("") }
 
-    val stats = remember(users) {
+    val stats = remember(users, currentAdminUid) {
         var vip = 0
         var trial = 0
         var locked = 0
         users.forEach { u ->
             val sub = u.subscription
-            if (sub?.isLocked == true) {
+            if (u.uid == currentAdminUid) {
+                vip++
+            } else if (sub?.isLocked == true) {
                 locked++
             } else if (sub != null) {
                 val ent = VipConstants.evaluateEntitlement(sub)
@@ -101,18 +103,19 @@ fun AdminUsersManagerCard(
         Triple(vip, trial, locked)
     }
 
-    val filtered = remember(users, search, activeFilter) {
+    val filtered = remember(users, search, activeFilter, currentAdminUid) {
         val q = search.trim().lowercase()
         users.filter { u ->
             val sub = u.subscription
-            val isLocked = sub?.isLocked == true
+            val isSelf = u.uid == currentAdminUid
+            val isLocked = !isSelf && sub?.isLocked == true
             val ent = sub?.let { VipConstants.evaluateEntitlement(it) }
             val matchesFilter = when (activeFilter) {
                 UserFilter.ALL -> true
                 UserFilter.LOCKED -> isLocked
-                UserFilter.VIP -> !isLocked && ent?.status == EntitlementStatus.VIP
-                UserFilter.TRIAL -> !isLocked && ent?.status == EntitlementStatus.TRIAL
-                UserFilter.EXPIRED -> !isLocked && (ent == null || ent.status == EntitlementStatus.EXPIRED)
+                UserFilter.VIP -> isSelf || (!isLocked && ent?.status == EntitlementStatus.VIP)
+                UserFilter.TRIAL -> !isSelf && !isLocked && ent?.status == EntitlementStatus.TRIAL
+                UserFilter.EXPIRED -> !isSelf && !isLocked && (ent == null || ent.status == EntitlementStatus.EXPIRED)
             }
             val matchesQuery = q.isEmpty() ||
                 u.userName.lowercase().contains(q) ||
@@ -318,6 +321,11 @@ fun AdminUsersManagerCard(
                             val ent = sub?.let { VipConstants.evaluateEntitlement(it) }
 
                             val (planBg, planFg, planLabel) = when {
+                                isSelf -> Triple(
+                                    if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
+                                    if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
+                                    "Quản lý"
+                                )
                                 isLocked -> Triple(
                                     if (themeMode.isDark) Color(0xFF3B1D20) else Color(0xFFFEE2E2),
                                     if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
@@ -402,7 +410,9 @@ fun AdminUsersManagerCard(
                                 }
 
                                 val metaParts = buildList {
-                                    if (sub != null) {
+                                    if (isSelf) {
+                                        add("Toàn quyền quản trị · Miễn phí trọn đời")
+                                    } else if (sub != null) {
                                         add("Nguồn: ${sourceLabelVi(sub.source)}")
                                         if (ent?.isLifetime == true) {
                                             add("Hạn: Trọn đời")
@@ -452,15 +462,15 @@ fun AdminUsersManagerCard(
                                     ) {
                                         onGrantLifetime(user.uid, sub)
                                     }
-                                    MiniActionChip(
-                                        "Hạ Free",
-                                        palette.emptyCellBg,
-                                        palette.emptyCellText,
-                                        !isBusy
-                                    ) {
-                                        onRevokeVip(user.uid, sub)
-                                    }
                                     if (!isSelf) {
+                                        MiniActionChip(
+                                            "Hạ Free",
+                                            palette.emptyCellBg,
+                                            palette.emptyCellText,
+                                            !isBusy
+                                        ) {
+                                            onRevokeVip(user.uid, sub)
+                                        }
                                         if (isLocked) {
                                             MiniActionChip(
                                                 "Mở khóa",

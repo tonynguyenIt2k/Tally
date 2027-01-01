@@ -145,6 +145,59 @@ object VipConstants {
         return PROMO_CODE_REGEX.matches(code)
     }
 
+    fun buildPromoQrPayload(code: String): String {
+        return "tally://promo/${normalizePromoCode(code)}"
+    }
+
+    fun extractPromoCodeFromQr(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.length > 512) return null
+
+        // 1. tally://promo/CODE
+        val schemeMatch = Regex("^tally://promo/([A-Za-z0-9_-]{4,32})(?:[/?#]|$)", RegexOption.IGNORE_CASE)
+            .find(trimmed)
+        if (schemeMatch != null) {
+            val code = normalizePromoCode(schemeMatch.groupValues[1])
+            return if (isValidPromoCodeFormat(code)) code else null
+        }
+
+        // 2. HTTP/HTTPS URL with ?promo=CODE, ?code=CODE, or /promo/CODE (never opened)
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            return runCatching {
+                val uri = java.net.URI(trimmed)
+                val query = uri.query.orEmpty()
+                val param = query.split("&").firstNotNullOfOrNull { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) null
+                    else {
+                        val k = pair.substring(0, idx).lowercase()
+                        val v = java.net.URLDecoder.decode(pair.substring(idx + 1), "UTF-8")
+                        if (k == "promo" || k == "code") v else null
+                    }
+                }
+                if (param != null) {
+                    val code = normalizePromoCode(param)
+                    if (isValidPromoCodeFormat(code)) return@runCatching code
+                }
+                val pathMatch = Regex("/promo/([A-Za-z0-9_-]{4,32})(?:/|$)", RegexOption.IGNORE_CASE)
+                    .find(uri.path.orEmpty())
+                if (pathMatch != null) {
+                    val code = normalizePromoCode(pathMatch.groupValues[1])
+                    if (isValidPromoCodeFormat(code)) return@runCatching code
+                }
+                null
+            }.getOrNull()
+        }
+
+        // 3. Plain raw promo code (strict format)
+        if (Regex("^[A-Za-z0-9_-]{4,32}$").matches(trimmed)) {
+            val code = normalizePromoCode(trimmed)
+            return if (isValidPromoCodeFormat(code)) code else null
+        }
+
+        return null
+    }
+
     fun buildVietQrUrl(config: BillingConfig, amountVnd: Long, transferCode: String): String {
         val bank = java.net.URLEncoder.encode(config.bankCode.trim().uppercase(), "UTF-8")
         val acc = java.net.URLEncoder.encode(config.accountNumber.trim(), "UTF-8")
