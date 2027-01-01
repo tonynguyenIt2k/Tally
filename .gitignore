@@ -8,5 +8,6 @@ coverage/
 !.env.example
 *.jks
 *.keystore
+*.base64.txt
 android/app/release.jks
 

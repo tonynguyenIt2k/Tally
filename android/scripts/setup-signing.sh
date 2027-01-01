@@ -50,18 +50,28 @@ echo "Alias   : $KEY_ALIAS"
 echo ""
 
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-  echo "Detected authenticated GitHub CLI — uploading 4 secrets..."
-  printf '%s' "$B64" | gh secret set ANDROID_KEYSTORE_BASE64
-  printf '%s' "$KEYSTORE_PASS" | gh secret set ANDROID_KEYSTORE_PASSWORD
-  printf '%s' "$KEY_ALIAS" | gh secret set ANDROID_KEY_ALIAS
-  printf '%s' "$KEYSTORE_PASS" | gh secret set ANDROID_KEY_PASSWORD
-  echo "Done! All 4 GitHub Secrets are configured."
+  echo "Detected authenticated GitHub CLI — attempting to upload 4 secrets..."
+  if printf '%s' "$B64" | gh secret set ANDROID_KEYSTORE_BASE64 2>/dev/null \
+    && printf '%s' "$KEYSTORE_PASS" | gh secret set ANDROID_KEYSTORE_PASSWORD 2>/dev/null \
+    && printf '%s' "$KEY_ALIAS" | gh secret set ANDROID_KEY_ALIAS 2>/dev/null \
+    && printf '%s' "$KEYSTORE_PASS" | gh secret set ANDROID_KEY_PASSWORD 2>/dev/null; then
+    echo "Done! All 4 GitHub Secrets are configured."
+  else
+    echo "Automatic upload lacked permission (common in Codespaces). Add these 4 secrets manually:"
+    echo "  GitHub Repo -> Settings -> Secrets and variables -> Actions -> New repository secret"
+    echo "  - ANDROID_KEYSTORE_BASE64   : (saved to $KEYSTORE_PATH.base64.txt — delete after copying!)"
+    printf '%s' "$B64" > "${KEYSTORE_PATH}.base64.txt"
+    echo "  - ANDROID_KEYSTORE_PASSWORD : $KEYSTORE_PASS"
+    echo "  - ANDROID_KEY_ALIAS         : $KEY_ALIAS"
+    echo "  - ANDROID_KEY_PASSWORD      : $KEYSTORE_PASS"
+  fi
 else
+  printf '%s' "$B64" > "${KEYSTORE_PATH}.base64.txt"
   echo "Add these 4 GitHub Secrets manually (Settings -> Secrets and variables -> Actions):"
-  echo "  - ANDROID_KEYSTORE_BASE64   : output of: base64 -w 0 $KEYSTORE_PATH"
-  echo "  - ANDROID_KEYSTORE_PASSWORD : (your keystore password)"
+  echo "  - ANDROID_KEYSTORE_BASE64   : contents of ${KEYSTORE_PATH}.base64.txt (delete after copying!)"
+  echo "  - ANDROID_KEYSTORE_PASSWORD : $KEYSTORE_PASS"
   echo "  - ANDROID_KEY_ALIAS         : $KEY_ALIAS"
-  echo "  - ANDROID_KEY_PASSWORD      : (your keystore password)"
+  echo "  - ANDROID_KEY_PASSWORD      : $KEYSTORE_PASS"
 fi
 
 echo ""
