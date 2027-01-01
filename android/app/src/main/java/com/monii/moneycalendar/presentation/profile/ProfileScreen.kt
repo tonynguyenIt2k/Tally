@@ -211,28 +211,113 @@ fun ProfileScreen(
             }
         }
 
-        // VIP Plan (89k/year), 3-Day Free Trial & Promo Code Card
+        // VIP Plans (89k/month, 299k lifetime), VietQR Checkout, 3-Day Free Trial & Promo Code Card
         VipAndPromoCard(
             subscription = state.subscription,
+            billingConfig = state.billingConfig,
+            myOrders = state.myOrders,
             themeMode = themeMode,
             isCloudVerified = isCloudVerified,
             isBusy = state.isVipBusy,
             statusMessage = state.vipMessage,
             errorMessage = state.vipError,
+            onCreateOrder = { tier -> viewModel.createPaymentOrder(tier) },
+            onCheckPaymentStatus = { viewModel.checkPaymentStatus() },
             onRedeemCode = { code -> viewModel.redeemPromoCode(code) }
         )
 
         if (state.isAdmin) {
-            AdminPromoManagerCard(
-                promoCodes = state.adminPromoCodes,
-                themeMode = themeMode,
-                isBusy = state.isVipBusy,
-                onCreatePromoCode = { code, dDays, mUses, vDays, note ->
-                    viewModel.createPromoCode(code, dDays, mUses, vDays, note)
-                },
-                onToggleActive = { code, active -> viewModel.togglePromoActive(code, active) },
-                onDeleteCode = { code -> viewModel.deletePromoCode(code) }
-            )
+            var adminTab by remember { mutableIntStateOf(0) } // 0=User, 1=Đơn CK, 2=Mã
+            val pendingOrdersCount = remember(state.adminOrders) {
+                state.adminOrders.count { it.status == "PENDING" }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(palette.subtleBg)
+                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                listOf(
+                    Triple(0, "User (${state.adminUsers.size})", Icons.Rounded.ManageAccounts),
+                    Triple(1, if (pendingOrdersCount > 0) "Đơn CK ($pendingOrdersCount)" else "Đơn CK", Icons.Rounded.AccountBalance),
+                    Triple(2, "Mã (${state.adminPromoCodes.size})", Icons.Rounded.ConfirmationNumber)
+                ).forEach { (idx, label, icon) ->
+                    val active = adminTab == idx
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) palette.primary else Color.Transparent)
+                            .clickable { adminTab = idx }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (active) Color.White else palette.primarySoftText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (active) Color.White else palette.primarySoftText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            when (adminTab) {
+                0 -> AdminUsersManagerCard(
+                    users = state.adminUsers,
+                    currentAdminUid = state.firebaseUid,
+                    themeMode = themeMode,
+                    isLoading = state.isUsersLoading,
+                    isBusy = state.isVipBusy,
+                    onRefresh = { viewModel.refreshAdminUsers() },
+                    onSetUserLock = { targetUid, existingSub, isLocked, reason ->
+                        viewModel.setUserLock(targetUid, existingSub, isLocked, reason)
+                    },
+                    onGrantVip = { targetUid, existingSub, days ->
+                        viewModel.grantUserVip(targetUid, existingSub, days)
+                    },
+                    onGrantLifetime = { targetUid, existingSub ->
+                        viewModel.grantUserLifetime(targetUid, existingSub)
+                    },
+                    onRevokeVip = { targetUid, existingSub ->
+                        viewModel.revokeUserVip(targetUid, existingSub)
+                    }
+                )
+                1 -> AdminBillingManagerCard(
+                    billingConfig = state.billingConfig,
+                    orders = state.adminOrders,
+                    themeMode = themeMode,
+                    isOrdersLoading = state.isOrdersLoading,
+                    isBusy = state.isVipBusy,
+                    onSaveBankConfig = { cfg -> viewModel.saveBillingConfig(cfg) },
+                    onRefreshOrders = { viewModel.refreshAdminOrders() },
+                    onApproveOrder = { ord -> viewModel.approveOrder(ord) },
+                    onRejectOrder = { ordId, reason -> viewModel.rejectOrder(ordId, reason) }
+                )
+                else -> AdminPromoManagerCard(
+                    promoCodes = state.adminPromoCodes,
+                    themeMode = themeMode,
+                    isBusy = state.isVipBusy,
+                    onCreatePromoCode = { code, dDays, mUses, vDays, note ->
+                        viewModel.createPromoCode(code, dDays, mUses, vDays, note)
+                    },
+                    onToggleActive = { code, active -> viewModel.togglePromoActive(code, active) },
+                    onDeleteCode = { code -> viewModel.deletePromoCode(code) }
+                )
+            }
         }
 
         // Theme Mode Picker Card (Sáng / Hồng / Tối)

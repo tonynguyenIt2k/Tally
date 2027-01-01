@@ -24,8 +24,11 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.monii.moneycalendar.BuildConfig
+import com.monii.moneycalendar.domain.model.AdminManagedUser
 import com.monii.moneycalendar.domain.model.Bill
+import com.monii.moneycalendar.domain.model.BillingConfig
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.PaymentOrderInfo
 import com.monii.moneycalendar.domain.model.PromoCodeInfo
 import com.monii.moneycalendar.domain.model.SubscriptionInfo
 import com.monii.moneycalendar.domain.model.SubscriptionSource
@@ -559,7 +562,9 @@ object TallyFirebase {
                 vipUntilMs = snap.getTimestamp("vipUntil")?.toDate()?.time ?: 0L,
                 trialEndsAtMs = snap.getTimestamp("trialEndsAt")?.toDate()?.time ?: 0L,
                 source = SubscriptionSource.fromKey(snap.getString("source")),
-                lastPromoCode = snap.getString("lastPromoCode")?.takeIf { it.isNotBlank() }
+                lastPromoCode = snap.getString("lastPromoCode")?.takeIf { it.isNotBlank() },
+                isLocked = snap.getBoolean("isLocked") ?: false,
+                lockReason = snap.getString("lockReason")?.takeIf { it.isNotBlank() }
             )
         }
         if (profile.emailVerified) {
@@ -628,6 +633,9 @@ object TallyFirebase {
             val profile = user.toProfile(inferProvider(user))
             ensureRemoteSubscription(context, profile).getOrThrow()
             subSnap = subRef.get().await()
+        }
+        if (subSnap.getBoolean("isLocked") == true) {
+            throw IllegalStateException("Tài khoản đang bị tạm khóa, không thể kích hoạt mã.")
         }
         val existingVipMs = subSnap.getTimestamp("vipUntil")?.toDate()?.time ?: nowMs
         val existingTrialMs = subSnap.getTimestamp("trialEndsAt")?.toDate()?.time
@@ -765,4 +773,522 @@ object TallyFirebase {
         val normalized = VipConstants.normalizePromoCode(code)
         db.collection("promoCodes").document(normalized).delete().await()
     }
+
+    // ---------------------------------------------------------------------------
+    // Admin User Management (view plans, lock/unlock, grant/revoke VIP)
+    // ---------------------------------------------------------------------------
+    private fun parseSubSnapshot(safeUid: String, doc: com.google.firebase.firestore.DocumentSnapshot): SubscriptionInfo {
+        return SubscriptionInfo(
+            uid = safeUid,
+            tier = SubscriptionTier.fromKey(doc.getString("tier")),
+            vipUntilMs = doc.getTimestamp("vipUntil")?.toDate()?.time ?: 0L,
+            trialEndsAtMs = doc.getTimestamp("trialEndsAt")?.toDate()?.time ?: 0L,
+            source = SubscriptionSource.fromKey(doc.getString("source")),
+            lastPromoCode = doc.getString("lastPromoCode")?.takeIf { it.isNotBlank() },
+            isLocked = doc.getBoolean("isLocked") ?: false,
+            lockReason = doc.getString("lockReason")?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    suspend fun listAdminManagedUsers(context: Context): Result<List<AdminManagedUser>> = runCatching {
+        val db = firestore(context) ?: return@runCatching emptyList()
+        val usersSnap = db.collection("users").whereGreaterThan("uid", "").limit(100).get().await()
+        val subsSnap = db.collection("subscriptions").whereGreaterThan("uid", "").limit(100).get().await()
+
+        val subMap = mutableMapOf<String, SubscriptionInfo>()
+        for (doc in subsSnap.documents) {
+            val uid = doc.getString("uid")?.takeIf { it.isNotBlank() } ?: doc.id
+            subMap[uid] = parseSubSnapshot(uid, doc)
+        }
+
+        val users = mutableListOf<AdminManagedUser>()
+        val seen = mutableSetOf<String>()
+        for (doc in usersSnap.documents) {
+            val uid = doc.getString("uid")?.takeIf { it.isNotBlank() } ?: doc.id
+            seen.add(uid)
+            users.add(
+                AdminManagedUser(
+                    uid = uid,
+                    userName = doc.getString("userName")?.takeIf { it.isNotBlank() } ?: "Người dùng",
+                    email = doc.getString("email").orEmpty(),
+                    monthlyLimitVnd = doc.getLong("monthlyLimit") ?: 0L,
+                    createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L,
+                    subscription = subMap[uid]
+                )
+            )
+        }
+        for ((uid, sub) in subMap) {
+            if (uid in seen) continue
+            users.add(
+                AdminManagedUser(
+                    uid = uid,
+                    userName = "Người dùng chưa tạo hồ sơ",
+                    email = "",
+                    subscription = sub
+                )
+            )
+        }
+        users.sortedWith(
+            compareByDescending<AdminManagedUser> { it.subscription?.isLocked == true }
+                .thenByDescending { it.createdAtMs }
+        )
+    }
+
+    suspend fun adminSetUserLock(
+        context: Context,
+        targetUid: String,
+        existingSub: SubscriptionInfo?,
+        isLocked: Boolean,
+        reason: String?
+    ): Result<SubscriptionInfo> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeUid = sanitizeId(targetUid)
+        val ref = db.collection("subscriptions").document(safeUid)
+        val cleanReason = if (isLocked) reason?.trim()?.take(160).orEmpty() else ""
+        val nowMs = System.currentTimeMillis()
+        if (existingSub == null) {
+            val payload = hashMapOf<String, Any>(
+                "uid" to safeUid,
+                "tier" to SubscriptionTier.FREE.storageKey,
+                "vipUntil" to FieldValue.serverTimestamp(),
+                "trialEndsAt" to Timestamp(Date(nowMs)),
+                "source" to SubscriptionSource.ADMIN.storageKey,
+                "isLocked" to isLocked,
+                "lockReason" to cleanReason,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+            SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.FREE,
+                vipUntilMs = nowMs,
+                trialEndsAtMs = nowMs,
+                source = SubscriptionSource.ADMIN,
+                isLocked = isLocked,
+                lockReason = cleanReason.takeIf { it.isNotBlank() }
+            )
+        } else {
+            ref.update(
+                mapOf(
+                    "isLocked" to isLocked,
+                    "lockReason" to cleanReason,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            existingSub.copy(
+                isLocked = isLocked,
+                lockReason = cleanReason.takeIf { it.isNotBlank() }
+            )
+        }
+    }
+
+    suspend fun adminGrantUserVip(
+        context: Context,
+        targetUid: String,
+        existingSub: SubscriptionInfo?,
+        durationDays: Int
+    ): Result<SubscriptionInfo> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeUid = sanitizeId(targetUid)
+        val ref = db.collection("subscriptions").document(safeUid)
+        val nowMs = System.currentTimeMillis()
+        val safeDays = durationDays.coerceIn(1, 3650)
+        val newVipMs = maxOf(existingSub?.vipUntilMs ?: nowMs, nowMs) + safeDays.toLong() * VipConstants.DAY_MS
+        val tier = if (safeDays <= 35) SubscriptionTier.VIP_MONTHLY else SubscriptionTier.VIP_YEARLY
+
+        if (existingSub == null) {
+            ref.set(
+                hashMapOf<String, Any>(
+                    "uid" to safeUid,
+                    "tier" to tier.storageKey,
+                    "vipUntil" to Timestamp(Date(newVipMs)),
+                    "trialEndsAt" to Timestamp(Date(nowMs)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "isLocked" to false,
+                    "lockReason" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            SubscriptionInfo(
+                uid = safeUid,
+                tier = tier,
+                vipUntilMs = newVipMs,
+                trialEndsAtMs = nowMs,
+                source = SubscriptionSource.ADMIN
+            )
+        } else {
+            ref.update(
+                mapOf(
+                    "tier" to tier.storageKey,
+                    "vipUntil" to Timestamp(Date(newVipMs)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            existingSub.copy(
+                tier = tier,
+                vipUntilMs = newVipMs,
+                source = SubscriptionSource.ADMIN
+            )
+        }
+    }
+
+    suspend fun adminGrantUserLifetime(
+        context: Context,
+        targetUid: String,
+        existingSub: SubscriptionInfo?
+    ): Result<SubscriptionInfo> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeUid = sanitizeId(targetUid)
+        val ref = db.collection("subscriptions").document(safeUid)
+        val nowMs = System.currentTimeMillis()
+        if (existingSub == null) {
+            ref.set(
+                hashMapOf<String, Any>(
+                    "uid" to safeUid,
+                    "tier" to SubscriptionTier.VIP_LIFETIME.storageKey,
+                    "vipUntil" to Timestamp(Date(VipConstants.VIP_LIFETIME_SENTINEL_MS)),
+                    "trialEndsAt" to Timestamp(Date(nowMs)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "isLocked" to false,
+                    "lockReason" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.VIP_LIFETIME,
+                vipUntilMs = VipConstants.VIP_LIFETIME_SENTINEL_MS,
+                trialEndsAtMs = nowMs,
+                source = SubscriptionSource.ADMIN
+            )
+        } else {
+            ref.update(
+                mapOf(
+                    "tier" to SubscriptionTier.VIP_LIFETIME.storageKey,
+                    "vipUntil" to Timestamp(Date(VipConstants.VIP_LIFETIME_SENTINEL_MS)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            existingSub.copy(
+                tier = SubscriptionTier.VIP_LIFETIME,
+                vipUntilMs = VipConstants.VIP_LIFETIME_SENTINEL_MS,
+                source = SubscriptionSource.ADMIN
+            )
+        }
+    }
+
+    suspend fun adminRevokeUserVip(
+        context: Context,
+        targetUid: String,
+        existingSub: SubscriptionInfo?
+    ): Result<SubscriptionInfo> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeUid = sanitizeId(targetUid)
+        val ref = db.collection("subscriptions").document(safeUid)
+        val nowMs = System.currentTimeMillis()
+        if (existingSub == null) {
+            ref.set(
+                hashMapOf<String, Any>(
+                    "uid" to safeUid,
+                    "tier" to SubscriptionTier.FREE.storageKey,
+                    "vipUntil" to Timestamp(Date(nowMs)),
+                    "trialEndsAt" to Timestamp(Date(nowMs)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "isLocked" to false,
+                    "lockReason" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.FREE,
+                vipUntilMs = nowMs,
+                trialEndsAtMs = nowMs,
+                source = SubscriptionSource.ADMIN
+            )
+        } else {
+            val cappedTrial = minOf(existingSub.trialEndsAtMs, nowMs)
+            ref.update(
+                mapOf(
+                    "tier" to SubscriptionTier.FREE.storageKey,
+                    "vipUntil" to Timestamp(Date(nowMs)),
+                    "trialEndsAt" to Timestamp(Date(cappedTrial)),
+                    "source" to SubscriptionSource.ADMIN.storageKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            existingSub.copy(
+                tier = SubscriptionTier.FREE,
+                vipUntilMs = nowMs,
+                trialEndsAtMs = cappedTrial,
+                source = SubscriptionSource.ADMIN
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------------
+    // Billing Config (Manager Receiving Bank) & VietQR Payment Orders
+    // ---------------------------------------------------------------------------
+    suspend fun fetchBillingConfig(context: Context): Result<BillingConfig?> = runCatching {
+        val db = firestore(context) ?: return@runCatching null
+        val snap = db.collection("appConfig").document("billing").get().await()
+        if (!snap.exists()) return@runCatching null
+        BillingConfig(
+            bankCode = snap.getString("bankCode").orEmpty(),
+            bankName = snap.getString("bankName").orEmpty(),
+            accountNumber = snap.getString("accountNumber").orEmpty(),
+            accountName = snap.getString("accountName").orEmpty(),
+            transferPrefix = snap.getString("transferPrefix")?.takeIf { it.isNotBlank() } ?: "TALLY",
+            autoApproveEnabled = snap.getBoolean("autoApproveEnabled") ?: true
+        )
+    }
+
+    suspend fun saveBillingConfig(
+        context: Context,
+        adminUid: String,
+        config: BillingConfig
+    ): Result<BillingConfig> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val bankCode = config.bankCode.trim().uppercase().replace(Regex("[^A-Z0-9]"), "").take(16)
+        val bankName = config.bankName.trim().take(64)
+        val accountNumber = config.accountNumber.trim().replace(Regex("[^A-Za-z0-9]"), "").take(32)
+        val accountName = config.accountName.trim().uppercase().take(80)
+        val transferPrefix = config.transferPrefix.trim().uppercase().replace(Regex("[^A-Z0-9]"), "")
+            .ifBlank { "TALLY" }.take(12)
+        if (bankCode.length < 2 || bankName.length < 2) throw IllegalStateException("Vui lòng chọn ngân hàng.")
+        if (accountNumber.length < 6) throw IllegalStateException("Số tài khoản tối thiểu 6 ký tự.")
+        if (accountName.length < 2) throw IllegalStateException("Vui lòng nhập tên chủ tài khoản.")
+        if (transferPrefix.length < 2) throw IllegalStateException("Tiền tố tối thiểu 2 ký tự.")
+
+        db.collection("appConfig").document("billing").set(
+            hashMapOf<String, Any>(
+                "bankCode" to bankCode,
+                "bankName" to bankName,
+                "accountNumber" to accountNumber,
+                "accountName" to accountName,
+                "transferPrefix" to transferPrefix,
+                "autoApproveEnabled" to config.autoApproveEnabled,
+                "updatedBy" to sanitizeId(adminUid),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        BillingConfig(bankCode, bankName, accountNumber, accountName, transferPrefix, config.autoApproveEnabled)
+    }
+
+    private fun parsePaymentOrderDoc(doc: com.google.firebase.firestore.DocumentSnapshot): PaymentOrderInfo {
+        val tier = SubscriptionTier.fromKey(doc.getString("planTier")).let {
+            if (it == SubscriptionTier.VIP_LIFETIME) SubscriptionTier.VIP_LIFETIME else SubscriptionTier.VIP_MONTHLY
+        }
+        return PaymentOrderInfo(
+            orderId = doc.getString("orderId") ?: doc.id,
+            uid = doc.getString("uid").orEmpty(),
+            userName = doc.getString("userName").orEmpty().ifBlank { "Người dùng" },
+            userEmail = doc.getString("userEmail").orEmpty(),
+            planTier = tier,
+            amountVnd = doc.getLong("amountVnd") ?: if (tier == SubscriptionTier.VIP_LIFETIME) VipConstants.VIP_LIFETIME_PRICE_VND else VipConstants.VIP_MONTHLY_PRICE_VND,
+            durationDays = if (tier == SubscriptionTier.VIP_LIFETIME) 0 else 30,
+            transferCode = doc.getString("transferCode").orEmpty(),
+            status = doc.getString("status") ?: "PENDING",
+            bankRefNote = doc.getString("bankRefNote"),
+            approvedBy = doc.getString("approvedBy"),
+            createdAtMs = doc.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+        )
+    }
+
+    suspend fun createPaymentOrder(
+        context: Context,
+        userName: String,
+        planTier: SubscriptionTier,
+        billingConfig: BillingConfig
+    ): Result<PaymentOrderInfo> = runCatching {
+        val user = auth(context)?.currentUser
+            ?: throw IllegalStateException("Vui lòng đăng nhập trước khi tạo đơn.")
+        if (!user.isEmailVerified) {
+            throw IllegalStateException("Vui lòng xác minh email trước khi tạo đơn chuyển khoản.")
+        }
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeUid = sanitizeId(user.uid)
+        val normalizedTier = if (planTier == SubscriptionTier.VIP_LIFETIME) SubscriptionTier.VIP_LIFETIME else SubscriptionTier.VIP_MONTHLY
+        val amountVnd = if (normalizedTier == SubscriptionTier.VIP_LIFETIME) VipConstants.VIP_LIFETIME_PRICE_VND else VipConstants.VIP_MONTHLY_PRICE_VND
+        val durationDays = if (normalizedTier == SubscriptionTier.VIP_LIFETIME) 0 else 30
+        val cleanPrefix = billingConfig.transferPrefix.uppercase().replace(Regex("[^A-Z0-9]"), "").ifBlank { "TALLY" }.take(10)
+        val transferCode = "$cleanPrefix${(100000..999999).random()}".take(24)
+        val orderId = "ord-${System.currentTimeMillis()}-${(100..999).random()}"
+        val cleanName = userName.trim().ifBlank { user.displayName.orEmpty() }.ifBlank { "Người dùng" }.take(80)
+        val cleanEmail = user.email.orEmpty().ifBlank { "user@tally.local" }.take(160)
+
+        db.collection("paymentOrders").document(orderId).set(
+            hashMapOf<String, Any>(
+                "orderId" to orderId,
+                "uid" to safeUid,
+                "userName" to cleanName,
+                "userEmail" to cleanEmail,
+                "planTier" to normalizedTier.storageKey,
+                "amountVnd" to amountVnd,
+                "durationDays" to durationDays,
+                "transferCode" to transferCode,
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+        ).await()
+        PaymentOrderInfo(
+            orderId = orderId,
+            uid = safeUid,
+            userName = cleanName,
+            userEmail = cleanEmail,
+            planTier = normalizedTier,
+            amountVnd = amountVnd,
+            durationDays = durationDays,
+            transferCode = transferCode,
+            status = "PENDING",
+            createdAtMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun listMyPaymentOrders(context: Context, uid: String): Result<List<PaymentOrderInfo>> = runCatching {
+        val db = firestore(context) ?: return@runCatching emptyList()
+        val snap = db.collection("paymentOrders")
+            .whereEqualTo("uid", sanitizeId(uid))
+            .limit(20)
+            .get()
+            .await()
+        snap.documents.map { parsePaymentOrderDoc(it) }.sortedByDescending { it.createdAtMs }
+    }
+
+    suspend fun listAllPaymentOrders(context: Context): Result<List<PaymentOrderInfo>> = runCatching {
+        val db = firestore(context) ?: return@runCatching emptyList()
+        val snap = db.collection("paymentOrders")
+            .whereGreaterThan("uid", "")
+            .limit(100)
+            .get()
+            .await()
+        snap.documents.map { parsePaymentOrderDoc(it) }.sortedWith(
+            compareByDescending<PaymentOrderInfo> { it.status == "PENDING" }
+                .thenByDescending { it.createdAtMs }
+        )
+    }
+
+    suspend fun adminApprovePaymentOrder(
+        context: Context,
+        approvedBy: String,
+        order: PaymentOrderInfo,
+        bankRefNote: String? = null
+    ): Result<SubscriptionInfo> = runCatching {
+        val db = firestore(context) ?: throw IllegalStateException("Firestore chưa sẵn sàng.")
+        val safeOrderId = sanitizeId(order.orderId)
+        val safeTargetUid = sanitizeId(order.uid)
+        val orderRef = db.collection("paymentOrders").document(safeOrderId)
+        val subRef = db.collection("subscriptions").document(safeTargetUid)
+        val nowMs = System.currentTimeMillis()
+
+        val subSnap = subRef.get().await()
+        val existingSub = if (subSnap.exists()) parseSubSnapshot(safeTargetUid, subSnap) else null
+        val newTier = if (order.planTier == SubscriptionTier.VIP_LIFETIME) SubscriptionTier.VIP_LIFETIME else SubscriptionTier.VIP_MONTHLY
+        val newVipMs = if (newTier == SubscriptionTier.VIP_LIFETIME) {
+            VipConstants.VIP_LIFETIME_SENTINEL_MS
+        } else {
+            maxOf(existingSub?.vipUntilMs ?: nowMs, nowMs) + 30L * VipConstants.DAY_MS
+        }
+
+        val batch = db.batch()
+        val orderPatch = hashMapOf<String, Any>(
+            "status" to "PAID",
+            "approvedBy" to approvedBy.take(128),
+            "approvedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        bankRefNote?.trim()?.take(160)?.takeIf { it.isNotBlank() }?.let { orderPatch["bankRefNote"] = it }
+        batch.update(orderRef, orderPatch)
+
+        if (existingSub == null) {
+            batch.set(
+                subRef,
+                hashMapOf<String, Any>(
+                    "uid" to safeTargetUid,
+                    "tier" to newTier.storageKey,
+                    "vipUntil" to Timestamp(Date(newVipMs)),
+                    "trialEndsAt" to Timestamp(Date(nowMs)),
+                    "source" to SubscriptionSource.BANK_TRANSFER.storageKey,
+                    "isLocked" to false,
+                    "lockReason" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        } else {
+            batch.update(
+                subRef,
+                mapOf(
+                    "tier" to newTier.storageKey,
+                    "vipUntil" to Timestamp(Date(newVipMs)),
+                    "source" to SubscriptionSource.BANK_TRANSFER.storageKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+        }
+        batch.commit().await()
+
+        (existingSub ?: SubscriptionInfo(uid = safeTargetUid, trialEndsAtMs = nowMs)).copy(
+            tier = newTier,
+            vipUntilMs = newVipMs,
+            source = SubscriptionSource.BANK_TRANSFER
+        )
+    }
+
+    suspend fun adminRejectPaymentOrder(
+        context: Context,
+        adminUid: String,
+        orderId: String,
+        reason: String? = null
+    ): Result<Unit> = runCatching {
+        val db = firestore(context) ?: return@runCatching
+        val patch = hashMapOf<String, Any>(
+            "status" to "REJECTED",
+            "approvedBy" to sanitizeId(adminUid),
+            "approvedAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        reason?.trim()?.take(160)?.takeIf { it.isNotBlank() }?.let { patch["bankRefNote"] = it }
+        db.collection("paymentOrders").document(sanitizeId(orderId)).update(patch).await()
+    }
+
+    /**
+     * Called by BankNotificationListenerService on the MANAGER'S Android device whenever
+     * an incoming credit (INCOME) notification arrives. Automatically approves any PENDING
+     * payment order whose transferCode appears in the notification text and whose received
+     * amount >= order.amountVnd.
+     */
+    suspend fun tryAutoApproveOrderFromBankNotif(
+        context: Context,
+        amountVnd: Long,
+        rawNotificationText: String
+    ): PaymentOrderInfo? = runCatching {
+        val config = fetchBillingConfig(context).getOrNull() ?: return@runCatching null
+        if (!config.autoApproveEnabled) return@runCatching null
+        val compactText = rawNotificationText.uppercase().replace(Regex("[^A-Z0-9]"), "")
+        if (compactText.length < 6) return@runCatching null
+
+        val orders = listAllPaymentOrders(context).getOrNull().orEmpty()
+        val match = orders.firstOrNull { ord ->
+            ord.status == "PENDING" &&
+                ord.transferCode.length >= 6 &&
+                amountVnd >= ord.amountVnd &&
+                compactText.contains(ord.transferCode.uppercase())
+        } ?: return@runCatching null
+
+        adminApprovePaymentOrder(
+            context = context,
+            approvedBy = "AUTO_BANK_NOTIF",
+            order = match,
+            bankRefNote = "Tự duyệt qua biến động số dư +${amountVnd}đ"
+        ).getOrThrow()
+        match
+    }.getOrNull()
 }

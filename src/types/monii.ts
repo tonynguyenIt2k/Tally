@@ -63,9 +63,11 @@ export interface MoniiStoreState {
   lastSyncedAt: number | null;
 }
 
-export type SubscriptionTier = 'FREE' | 'VIP_YEARLY';
-export type SubscriptionSource = 'TRIAL' | 'PROMO' | 'ADMIN';
+export type SubscriptionTier = 'FREE' | 'VIP_MONTHLY' | 'VIP_YEARLY' | 'VIP_LIFETIME';
+export type SubscriptionSource = 'TRIAL' | 'PROMO' | 'ADMIN' | 'BANK_TRANSFER';
 export type EntitlementStatus = 'VIP' | 'TRIAL' | 'EXPIRED';
+export type PaymentPlanTier = 'VIP_MONTHLY' | 'VIP_LIFETIME';
+export type PaymentOrderStatus = 'PENDING' | 'PAID' | 'REJECTED';
 
 export interface SubscriptionInfo {
   uid: string;
@@ -74,6 +76,17 @@ export interface SubscriptionInfo {
   trialEndsAtMs: number;
   source: SubscriptionSource;
   lastPromoCode?: string;
+  isLocked?: boolean;
+  lockReason?: string;
+}
+
+export interface AdminManagedUser {
+  uid: string;
+  userName: string;
+  email: string;
+  monthlyLimit: number;
+  createdAtMs: number;
+  subscription: SubscriptionInfo | null;
 }
 
 export interface PromoCodeInfo {
@@ -88,7 +101,62 @@ export interface PromoCodeInfo {
   createdBy: string;
 }
 
+export interface BillingConfig {
+  bankCode: string;
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  transferPrefix: string;
+  autoApproveEnabled: boolean;
+  updatedBy?: string;
+  updatedAtMs?: number;
+}
+
+export interface PaymentOrderInfo {
+  orderId: string;
+  uid: string;
+  userName: string;
+  userEmail: string;
+  planTier: PaymentPlanTier;
+  amountVnd: number;
+  durationDays: number;
+  transferCode: string;
+  status: PaymentOrderStatus;
+  bankRefNote?: string;
+  approvedBy?: string;
+  approvedAtMs?: number;
+  createdAtMs: number;
+}
+
+export interface VietQrBankOption {
+  code: string;
+  name: string;
+}
+
+export const VIETQR_BANKS: VietQrBankOption[] = [
+  { code: 'MB', name: 'MB Bank' },
+  { code: 'VCB', name: 'Vietcombank' },
+  { code: 'TCB', name: 'Techcombank' },
+  { code: 'BIDV', name: 'BIDV' },
+  { code: 'ICB', name: 'VietinBank' },
+  { code: 'ACB', name: 'ACB' },
+  { code: 'TPB', name: 'TPBank' },
+  { code: 'VPB', name: 'VPBank' },
+  { code: 'STB', name: 'Sacombank' },
+  { code: 'VBA', name: 'Agribank' },
+  { code: 'MSB', name: 'MSB' },
+  { code: 'OCB', name: 'OCB' },
+  { code: 'VIB', name: 'VIB' },
+  { code: 'HDB', name: 'HDBank' },
+  { code: 'SHB', name: 'SHB' },
+  { code: 'CAKE', name: 'Cake by VPBank' },
+  { code: 'TIMO', name: 'Timo' },
+];
+
+export const VIP_MONTHLY_PRICE_VND = 89_000;
 export const VIP_YEARLY_PRICE_VND = 89_000;
+export const VIP_LIFETIME_PRICE_VND = 299_000;
+export const VIP_LIFETIME_SENTINEL_MS = Date.UTC(2099, 11, 31, 23, 59, 59);
 export const TRIAL_DURATION_DAYS = 3;
 export const ADMIN_EMAIL = 'teahonglove2608@gmail.com';
 

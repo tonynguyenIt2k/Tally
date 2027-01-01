@@ -13,19 +13,25 @@ import {
   Cloud,
   FileText,
   Loader2,
+  Lock,
+  LogOut,
   MailCheck,
   Mic,
   Moon,
   PieChart,
+  RefreshCw,
   Sun,
   User,
 } from 'lucide-react';
 import type {
+  AdminManagedUser,
   BalanceMode,
   Bill,
+  BillingConfig,
   BudgetSettings,
   MoniiStoreState,
   MoniiTab,
+  PaymentOrderInfo,
   PromoCodeInfo,
   SubscriptionInfo,
   Transaction,
@@ -51,14 +57,26 @@ import {
   updateUserProfileRemote,
 } from '../../lib/firestoreService';
 import {
+  adminApprovePaymentOrder,
+  adminGrantUserLifetime,
+  adminGrantUserVip,
+  adminRejectPaymentOrder,
+  adminRevokeUserVip,
+  adminSetUserLock,
   checkIsAdmin,
   createAdminPromoCode,
+  createPaymentOrder,
   deleteAdminPromoCode,
   ensureSubscription,
   evaluateEntitlement,
+  fetchBillingConfig,
   getGuestTrialSubscription,
+  listAdminManagedUsers,
   listAdminPromoCodes,
+  listAllPaymentOrders,
+  listMyPaymentOrders,
   redeemPromoCode,
+  saveBillingConfig,
   toggleAdminPromoActive,
 } from '../../lib/subscriptionService';
 import { MoniiLogo, TallyIcon } from './MoniiArtwork';
@@ -133,6 +151,13 @@ export function MoniiApp() {
   );
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminPromoCodes, setAdminPromoCodes] = useState<PromoCodeInfo[]>([]);
+  const [adminUsers, setAdminUsers] = useState<AdminManagedUser[]>([]);
+  const [adminUsersLoading, setAdminUsersLoading] = useState(false);
+  const [billingConfig, setBillingConfig] = useState<BillingConfig | null>(null);
+  const [myOrders, setMyOrders] = useState<PaymentOrderInfo[]>([]);
+  const [adminOrders, setAdminOrders] = useState<PaymentOrderInfo[]>([]);
+  const [adminOrdersLoading, setAdminOrdersLoading] = useState(false);
+  const [checkingLock, setCheckingLock] = useState(false);
 
   const pendingPrefsRef = useRef<{ userName: string; monthlyLimit: number } | null>(null);
   const loadedUidRef = useRef<string | null>(null);
@@ -183,12 +208,14 @@ export function MoniiApp() {
               userName: user.displayName || user.email?.split('@')[0] || DEFAULT_SETTINGS.userName,
             };
 
-        const [profile, transactions, bills, sub, adminFlag] = await Promise.all([
+        const [profile, transactions, bills, sub, adminFlag, billCfg, userOrders] = await Promise.all([
           ensureUserProfile(user, preferred),
           fetchUserTransactions(user.uid),
           fetchUserBills(user.uid),
           ensureSubscription(user),
           checkIsAdmin(user),
+          fetchBillingConfig(),
+          listMyPaymentOrders(user.uid).catch(() => [] as PaymentOrderInfo[]),
         ]);
         pendingPrefsRef.current = null;
 
@@ -200,11 +227,28 @@ export function MoniiApp() {
         });
         setSubscription(sub);
         setIsAdmin(adminFlag);
+        setBillingConfig(billCfg);
+        setMyOrders(userOrders);
         if (adminFlag) {
-          const codes = await listAdminPromoCodes(user.uid);
-          setAdminPromoCodes(codes);
+          setAdminUsersLoading(true);
+          setAdminOrdersLoading(true);
+          try {
+            const [codes, users, allOrders] = await Promise.all([
+              listAdminPromoCodes(user.uid),
+              listAdminManagedUsers(),
+              listAllPaymentOrders(),
+            ]);
+            setAdminPromoCodes(codes);
+            setAdminUsers(users);
+            setAdminOrders(allOrders);
+          } finally {
+            setAdminUsersLoading(false);
+            setAdminOrdersLoading(false);
+          }
         } else {
           setAdminPromoCodes([]);
+          setAdminUsers([]);
+          setAdminOrders([]);
         }
       } catch {
         showToast('Không thể đồng bộ dữ liệu Firestore. Vui lòng thử lại.');
@@ -253,6 +297,10 @@ export function MoniiApp() {
         loadedUidRef.current = null;
         setIsAdmin(false);
         setAdminPromoCodes([]);
+        setAdminUsers([]);
+        setMyOrders([]);
+        setAdminOrders([]);
+        setBillingConfig(null);
         setSubscription(getGuestTrialSubscription());
       }
     });
@@ -613,6 +661,55 @@ export function MoniiApp() {
               pendingPrefsRef.current = prefs;
             }}
           />
+        ) : fbUser && subscription?.isLocked ? (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[#F7FAF7] dark:bg-[#111815]">
+            <div className="w-full max-w-[320px] rounded-[28px] bg-white dark:bg-[#1A2420] border border-[#F0C8C8] dark:border-[#5C3135] p-6 space-y-4 shadow-sm">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FEE2E2] dark:bg-[#3B2124] text-[#991B1B] dark:text-[#FCA5A5] flex items-center justify-center">
+                <Lock className="w-7 h-7" />
+              </div>
+              <div className="space-y-1.5">
+                <h2 className="text-[17px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB]">
+                  Tài khoản đã bị tạm khóa
+                </h2>
+                <p className="text-[12px] text-[#5A6D63] dark:text-[#9CB2A5] leading-relaxed">
+                  {subscription.lockReason
+                    ? `Lý do: ${subscription.lockReason}`
+                    : 'Tài khoản của bạn hiện đang tạm ngưng bởi quản lý. Vui lòng liên hệ để được mở lại.'}
+                </p>
+              </div>
+              <div className="space-y-2 pt-1">
+                <button
+                  type="button"
+                  disabled={checkingLock}
+                  onClick={async () => {
+                    if (!fbUser) return;
+                    setCheckingLock(true);
+                    try {
+                      const fresh = await ensureSubscription(fbUser);
+                      setSubscription(fresh);
+                      if (!fresh.isLocked) {
+                        await hydrateFromFirestore(fbUser);
+                      }
+                    } finally {
+                      setCheckingLock(false);
+                    }
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-[#2E4C3B] text-white text-[12.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-4 h-4 ${checkingLock ? 'animate-spin' : ''}`} />
+                  <span>{checkingLock ? 'Đang kiểm tra...' : 'Kiểm tra lại trạng thái'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="w-full py-2.5 rounded-xl border border-[#DCE5DC] dark:border-[#2E3F36] text-[#4C5F55] dark:text-[#B4C8BC] text-[12.5px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Đăng xuất</span>
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <>
             {/* App Top Header */}
@@ -770,7 +867,152 @@ export function MoniiApp() {
                       lastSyncedAt={store.lastSyncedAt}
                       subscription={subscription}
                       isAdmin={isAdmin}
+                      currentAdminUid={fbUser?.uid || ''}
+                      billingConfig={billingConfig}
+                      myOrders={myOrders}
+                      adminOrders={adminOrders}
+                      adminOrdersLoading={adminOrdersLoading}
                       adminPromoCodes={adminPromoCodes}
+                      adminUsers={adminUsers}
+                      adminUsersLoading={adminUsersLoading}
+                      onCreateOrder={async (planTier) => {
+                        if (!fbUser || !billingConfig) {
+                          throw new Error('Cần đăng nhập và thiết lập ngân hàng nhận trước khi tạo đơn.');
+                        }
+                        const created = await createPaymentOrder(
+                          fbUser,
+                          store.settings.userName,
+                          planTier,
+                          billingConfig
+                        );
+                        setMyOrders((prev) => [created, ...prev]);
+                        if (isAdmin) {
+                          setAdminOrders((prev) => [created, ...prev]);
+                        }
+                        showToast(`Đã tạo đơn ${created.transferCode}. Vui lòng quét VietQR.`);
+                        return created;
+                      }}
+                      onCheckOrderStatus={async () => {
+                        if (!fbUser) return;
+                        const [freshSub, orders] = await Promise.all([
+                          ensureSubscription(fbUser),
+                          listMyPaymentOrders(fbUser.uid).catch(() => myOrders),
+                        ]);
+                        setSubscription(freshSub);
+                        setMyOrders(orders);
+                        showToast('Đã cập nhật trạng thái thanh toán mới nhất.');
+                      }}
+                      onSaveBillingConfig={async (cfg) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấu hình ngân hàng.');
+                        }
+                        const saved = await saveBillingConfig(fbUser.uid, cfg);
+                        setBillingConfig(saved);
+                        showToast('Đã lưu thông tin ngân hàng nhận chuyển khoản.');
+                      }}
+                      onRefreshAdminOrders={async () => {
+                        if (!fbUser || !isAdmin) return;
+                        setAdminOrdersLoading(true);
+                        try {
+                          setAdminOrders(await listAllPaymentOrders());
+                        } finally {
+                          setAdminOrdersLoading(false);
+                        }
+                      }}
+                      onApproveOrder={async (order) => {
+                        if (!fbUser || !isAdmin) return;
+                        const updatedSub = await adminApprovePaymentOrder(
+                          fbUser.uid,
+                          order,
+                          'Duyệt thủ công bởi quản lý'
+                        );
+                        setAdminOrders((prev) =>
+                          prev.map((o) =>
+                            o.orderId === order.orderId
+                              ? { ...o, status: 'PAID', approvedBy: fbUser.uid }
+                              : o
+                          )
+                        );
+                        setAdminUsers((prev) =>
+                          prev.map((u) =>
+                            u.uid === order.uid ? { ...u, subscription: updatedSub } : u
+                          )
+                        );
+                        if (order.uid === fbUser.uid) {
+                          setSubscription(updatedSub);
+                          setMyOrders((prev) =>
+                            prev.map((o) =>
+                              o.orderId === order.orderId ? { ...o, status: 'PAID' } : o
+                            )
+                          );
+                        }
+                        showToast(`Đã duyệt đơn ${order.transferCode} & kích hoạt VIP.`);
+                      }}
+                      onRejectOrder={async (orderId, reason) => {
+                        if (!fbUser || !isAdmin) return;
+                        await adminRejectPaymentOrder(fbUser.uid, orderId, reason);
+                        setAdminOrders((prev) =>
+                          prev.map((o) =>
+                            o.orderId === orderId ? { ...o, status: 'REJECTED' } : o
+                          )
+                        );
+                        showToast('Đã từ chối đơn chuyển khoản.');
+                      }}
+                      onRefreshAdminUsers={async () => {
+                        if (!fbUser || !isAdmin) return;
+                        setAdminUsersLoading(true);
+                        try {
+                          setAdminUsers(await listAdminManagedUsers());
+                        } finally {
+                          setAdminUsersLoading(false);
+                        }
+                      }}
+                      onSetUserLock={async (targetUid, existingSub, isLocked, reason) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được khóa/mở khóa.');
+                        }
+                        if (targetUid === fbUser.uid && isLocked) {
+                          throw new Error('Không thể tự khóa tài khoản quản lý của chính bạn.');
+                        }
+                        const updated = await adminSetUserLock(targetUid, existingSub, isLocked, reason);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        showToast(isLocked ? 'Đã khóa tài khoản.' : 'Đã mở khóa tài khoản.');
+                      }}
+                      onGrantUserVip={async (targetUid, existingSub, durationDays) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp VIP.');
+                        }
+                        const updated = await adminGrantUserVip(targetUid, existingSub, durationDays);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast(`Đã cấp +${durationDays} ngày VIP.`);
+                      }}
+                      onGrantUserLifetime={async (targetUid, existingSub) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được cấp VIP Vĩnh viễn.');
+                        }
+                        const updated = await adminGrantUserLifetime(targetUid, existingSub);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast('Đã cấp VIP Vĩnh viễn.');
+                      }}
+                      onRevokeUserVip={async (targetUid, existingSub) => {
+                        if (!fbUser || !isAdmin) {
+                          throw new Error('Chỉ tài khoản quản lý mới được thay đổi gói.');
+                        }
+                        const updated = await adminRevokeUserVip(targetUid, existingSub);
+                        setAdminUsers((prev) =>
+                          prev.map((u) => (u.uid === targetUid ? { ...u, subscription: updated } : u))
+                        );
+                        if (targetUid === fbUser.uid) setSubscription(updated);
+                        showToast('Đã hạ về gói Miễn phí.');
+                      }}
                       onRedeemPromoCode={async (code) => {
                         if (!fbUser) {
                           throw new Error('Vui lòng đăng nhập tài khoản để nhập mã khuyến mại.');
@@ -778,7 +1020,12 @@ export function MoniiApp() {
                         const res = await redeemPromoCode(fbUser, code);
                         setSubscription(res.subscription);
                         if (isAdmin) {
-                          setAdminPromoCodes(await listAdminPromoCodes(fbUser.uid));
+                          const [codes, users] = await Promise.all([
+                            listAdminPromoCodes(fbUser.uid),
+                            listAdminManagedUsers(),
+                          ]);
+                          setAdminPromoCodes(codes);
+                          setAdminUsers(users);
                         }
                         showToast(res.message);
                         return res.message;

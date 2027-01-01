@@ -151,7 +151,22 @@ class BankNotificationListenerService : NotificationListenerService() {
                     applicationContext,
                     BankListenerEntryPoint::class.java
                 )
-                if (!entryPoint.appPreferences().hasVipOrTrialAccess()) {
+                val appPrefs = entryPoint.appPreferences()
+                if (parsed.type == TransactionType.INCOME && appPrefs.userState.value.isAdmin) {
+                    val approved = TallyFirebase.tryAutoApproveOrderFromBankNotif(
+                        context = applicationContext,
+                        amountVnd = parsed.amountVnd,
+                        rawNotificationText = "$title $text"
+                    )
+                    if (approved != null) {
+                        BankAutoTrackPrefs.recordDetection(
+                            applicationContext,
+                            dedupHash,
+                            "Tự duyệt VIP ${approved.transferCode} (+${formatVnd(parsed.amountVnd)})"
+                        )
+                    }
+                }
+                if (!appPrefs.hasVipOrTrialAccess()) {
                     return@launch
                 }
                 BankAutoTrackPrefs.recordDetection(

@@ -11,18 +11,59 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  VIP_YEARLY_PRICE_VND,
+  VIP_LIFETIME_PRICE_VND,
+  VIP_MONTHLY_PRICE_VND,
+  type AdminManagedUser,
+  type BillingConfig,
+  type PaymentOrderInfo,
+  type PaymentPlanTier,
   type PromoCodeInfo,
   type SubscriptionInfo,
 } from '../../types/monii';
 import { formatVnd } from '../../data/seedData';
 import { evaluateEntitlement, normalizePromoCode } from '../../lib/subscriptionService';
+import { AdminUsersPanel } from './AdminUsersPanel';
+import { BillingCheckoutPanel } from './BillingCheckoutPanel';
+import { AdminBillingPanel } from './AdminBillingPanel';
 
 interface VipSectionProps {
   subscription: SubscriptionInfo | null;
   isAdmin: boolean;
+  currentAdminUid: string;
   isCloudVerified: boolean;
+  billingConfig: BillingConfig | null;
+  myOrders: PaymentOrderInfo[];
+  adminOrders: PaymentOrderInfo[];
+  adminOrdersLoading: boolean;
   adminPromoCodes: PromoCodeInfo[];
+  adminUsers: AdminManagedUser[];
+  adminUsersLoading: boolean;
+  onCreateOrder: (planTier: PaymentPlanTier) => Promise<PaymentOrderInfo>;
+  onCheckOrderStatus: () => Promise<void>;
+  onSaveBillingConfig: (config: BillingConfig) => Promise<void>;
+  onRefreshAdminOrders: () => Promise<void>;
+  onApproveOrder: (order: PaymentOrderInfo) => Promise<void>;
+  onRejectOrder: (orderId: string, reason?: string) => Promise<void>;
+  onRefreshAdminUsers: () => Promise<void>;
+  onSetUserLock: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null,
+    isLocked: boolean,
+    reason?: string
+  ) => Promise<void>;
+  onGrantUserVip: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null,
+    durationDays: number
+  ) => Promise<void>;
+  onGrantUserLifetime: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null
+  ) => Promise<void>;
+  onRevokeUserVip: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null
+  ) => Promise<void>;
   onRedeemCode: (code: string) => Promise<string>;
   onCreatePromoCode: (input: {
     code: string;
@@ -61,7 +102,7 @@ export function SponsoredAdBanner({ onUpgradeClick }: { onUpgradeClick: () => vo
           Quảng cáo
         </p>
         <p className="text-[11.5px] font-semibold text-[#3C3325] dark:text-[#EFE6D2] leading-snug">
-          Nâng cấp Tally VIP ({formatVnd(VIP_YEARLY_PRICE_VND)}/năm) để tắt quảng cáo & tự ghi chuyển khoản.
+          Nâng cấp Tally VIP ({formatVnd(VIP_MONTHLY_PRICE_VND)}/tháng · {formatVnd(VIP_LIFETIME_PRICE_VND)} vĩnh viễn) để tắt quảng cáo & tự ghi chuyển khoản.
         </p>
       </div>
       <button
@@ -69,7 +110,7 @@ export function SponsoredAdBanner({ onUpgradeClick }: { onUpgradeClick: () => vo
         onClick={onUpgradeClick}
         className="px-3 py-1.5 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[11px] font-bold shrink-0 cursor-pointer"
       >
-        VIP 89k
+        Nâng cấp
       </button>
     </div>
   );
@@ -78,8 +119,26 @@ export function SponsoredAdBanner({ onUpgradeClick }: { onUpgradeClick: () => vo
 export function VipSection({
   subscription,
   isAdmin,
+  currentAdminUid,
   isCloudVerified,
+  billingConfig,
+  myOrders,
+  adminOrders,
+  adminOrdersLoading,
   adminPromoCodes,
+  adminUsers,
+  adminUsersLoading,
+  onCreateOrder,
+  onCheckOrderStatus,
+  onSaveBillingConfig,
+  onRefreshAdminOrders,
+  onApproveOrder,
+  onRejectOrder,
+  onRefreshAdminUsers,
+  onSetUserLock,
+  onGrantUserVip,
+  onGrantUserLifetime,
+  onRevokeUserVip,
   onRedeemCode,
   onCreatePromoCode,
   onTogglePromoActive,
@@ -91,6 +150,7 @@ export function VipSection({
   const [redeemBusy, setRedeemBusy] = useState(false);
   const [redeemFeedback, setRedeemFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [adminTab, setAdminTab] = useState<'USERS' | 'ORDERS' | 'PROMOS'>('USERS');
   const [newCode, setNewCode] = useState(() => generateRandomCode());
   const [durationDays, setDurationDays] = useState(365);
   const [maxUses, setMaxUses] = useState(1);
@@ -152,7 +212,9 @@ export function VipSection({
   };
 
   const badgeLabel =
-    entitlement.status === 'VIP'
+    entitlement.isLifetime
+      ? 'VIP · Vĩnh viễn'
+      : entitlement.status === 'VIP'
       ? `VIP · Còn ${entitlement.daysLeft} ngày`
       : entitlement.status === 'TRIAL'
       ? `Dùng thử · Còn ${entitlement.daysLeft} ngày`
@@ -169,14 +231,16 @@ export function VipSection({
             </div>
             <div className="min-w-0">
               <h3 className="text-[13.5px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] truncate">
-                Tally VIP · 89.000 ₫ / năm
+                Tally VIP · 89k/tháng · 299k trọn đời
               </h3>
               <p className="text-[11px] text-[#66786F] dark:text-[#96ACA0]">
-                {entitlement.status === 'VIP'
+                {entitlement.isLifetime
+                  ? 'Đã kích hoạt gói VIP Vĩnh viễn'
+                  : entitlement.status === 'VIP'
                   ? `Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}`
                   : entitlement.status === 'TRIAL'
                   ? `Dùng thử miễn phí 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}`
-                  : 'Hết hạn dùng thử — nâng cấp hoặc nhập mã khuyến mại'}
+                  : 'Hết hạn dùng thử — chuyển khoản hoặc nhập mã'}
               </p>
             </div>
           </div>
@@ -212,12 +276,16 @@ export function VipSection({
           </li>
         </ul>
 
-        <div className="rounded-xl bg-[#F5F8F5] dark:bg-[#222F29] px-3 py-2 text-[11px] text-[#4C5F55] dark:text-[#B4C8BC] leading-relaxed">
-          Gói năm chỉ <strong className="text-[#1F3128] dark:text-white">{formatVnd(VIP_YEARLY_PRICE_VND)}/năm</strong> (~7.400₫/tháng). Liên hệ quản lý để thanh toán và nhận mã kích hoạt VIP ngay bên dưới.
-        </div>
+        <BillingCheckoutPanel
+          billingConfig={billingConfig}
+          myOrders={myOrders}
+          isCloudVerified={isCloudVerified}
+          onCreateOrder={onCreateOrder}
+          onCheckStatus={onCheckOrderStatus}
+        />
 
         {/* Promo Code Redemption */}
-        <form onSubmit={(e) => void handleRedeem(e)} className="space-y-2">
+        <form onSubmit={(e) => void handleRedeem(e)} className="space-y-2 pt-2 border-t border-[#EDF2EE] dark:border-[#283630]">
           <label className="block text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
             Nhập mã khuyến mại / kích hoạt VIP
           </label>
@@ -258,21 +326,82 @@ export function VipSection({
         </form>
       </section>
 
-      {/* Manager Promo Code Console (Admin only) */}
+      {/* Manager Console (Admin only): Users & Promo Codes */}
       {isAdmin && (
         <section className="rounded-[24px] bg-white dark:bg-[#1A2420] border border-[#DCE5DC] dark:border-[#2E3F36] p-4 space-y-3">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-[#2E5D40] dark:text-[#8ED19C]" />
-            <h3 className="text-[13.5px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB]">
-              Quản lý · Cấp mã khuyến mại VIP
-            </h3>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#2E5D40] dark:text-[#8ED19C]" />
+              <h3 className="text-[13.5px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB]">
+                Trang quản lý
+              </h3>
+            </div>
           </div>
 
-          <form onSubmit={(e) => void handleCreate(e)} className="space-y-2.5">
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={newCode}
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EEF4EF] dark:bg-[#222F29]">
+            <button
+              type="button"
+              onClick={() => setAdminTab('USERS')}
+              className={`py-1.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                adminTab === 'USERS'
+                  ? 'bg-white dark:bg-[#1A2420] text-[#1F3128] dark:text-[#E7F2EB] shadow-xs'
+                  : 'text-[#5B6E64] dark:text-[#9AB0A4]'
+              }`}
+            >
+              User ({adminUsers.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('ORDERS')}
+              className={`py-1.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                adminTab === 'ORDERS'
+                  ? 'bg-white dark:bg-[#1A2420] text-[#1F3128] dark:text-[#E7F2EB] shadow-xs'
+                  : 'text-[#5B6E64] dark:text-[#9AB0A4]'
+              }`}
+            >
+              Đơn CK ({adminOrders.filter((o) => o.status === 'PENDING').length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAdminTab('PROMOS')}
+              className={`py-1.5 rounded-lg text-[10.5px] font-bold transition cursor-pointer ${
+                adminTab === 'PROMOS'
+                  ? 'bg-white dark:bg-[#1A2420] text-[#1F3128] dark:text-[#E7F2EB] shadow-xs'
+                  : 'text-[#5B6E64] dark:text-[#9AB0A4]'
+              }`}
+            >
+              Mã ({adminPromoCodes.length})
+            </button>
+          </div>
+
+          {adminTab === 'USERS' ? (
+            <AdminUsersPanel
+              currentAdminUid={currentAdminUid}
+              users={adminUsers}
+              loading={adminUsersLoading}
+              onRefresh={onRefreshAdminUsers}
+              onSetUserLock={onSetUserLock}
+              onGrantUserVip={onGrantUserVip}
+              onGrantUserLifetime={onGrantUserLifetime}
+              onRevokeUserVip={onRevokeUserVip}
+            />
+          ) : adminTab === 'ORDERS' ? (
+            <AdminBillingPanel
+              billingConfig={billingConfig}
+              orders={adminOrders}
+              loading={adminOrdersLoading}
+              onSaveBillingConfig={onSaveBillingConfig}
+              onRefreshOrders={onRefreshAdminOrders}
+              onApproveOrder={onApproveOrder}
+              onRejectOrder={onRejectOrder}
+            />
+          ) : (
+            <>
+              <form onSubmit={(e) => void handleCreate(e)} className="space-y-2.5">
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newCode}
                 onChange={(e) => setNewCode(e.target.value.toUpperCase())}
                 maxLength={32}
                 placeholder="TALLY-VIP89K"
@@ -449,6 +578,8 @@ export function VipSection({
               </div>
             )}
           </div>
+            </>
+          )}
         </section>
       )}
     </div>

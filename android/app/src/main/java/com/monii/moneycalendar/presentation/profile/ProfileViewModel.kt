@@ -7,9 +7,13 @@ import com.monii.moneycalendar.data.local.AppPreferences
 import com.monii.moneycalendar.data.local.SampleDataSeeder
 import com.monii.moneycalendar.data.local.TransactionDao
 import com.monii.moneycalendar.data.remote.TallyFirebase
+import com.monii.moneycalendar.domain.model.AdminManagedUser
+import com.monii.moneycalendar.domain.model.BillingConfig
 import com.monii.moneycalendar.domain.model.BudgetSettings
+import com.monii.moneycalendar.domain.model.PaymentOrderInfo
 import com.monii.moneycalendar.domain.model.PromoCodeInfo
 import com.monii.moneycalendar.domain.model.SubscriptionInfo
+import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.PhotoStorageStats
@@ -36,7 +40,13 @@ private data class StorageMemoryState(
 )
 
 private data class VipUiState(
+    val billingConfig: BillingConfig? = null,
+    val myOrders: List<PaymentOrderInfo> = emptyList(),
     val adminPromoCodes: List<PromoCodeInfo> = emptyList(),
+    val adminUsers: List<AdminManagedUser> = emptyList(),
+    val adminOrders: List<PaymentOrderInfo> = emptyList(),
+    val isUsersLoading: Boolean = false,
+    val isOrdersLoading: Boolean = false,
     val isBusy: Boolean = false,
     val message: String? = null,
     val error: String? = null
@@ -45,11 +55,18 @@ private data class VipUiState(
 data class ProfileUiState(
     val userName: String = "Minh Anh",
     val userEmail: String = "",
+    val firebaseUid: String = "",
     val isGuestMode: Boolean = false,
     val emailVerified: Boolean = false,
     val subscription: SubscriptionInfo = SubscriptionInfo(),
     val isAdmin: Boolean = false,
+    val billingConfig: BillingConfig? = null,
+    val myOrders: List<PaymentOrderInfo> = emptyList(),
     val adminPromoCodes: List<PromoCodeInfo> = emptyList(),
+    val adminUsers: List<AdminManagedUser> = emptyList(),
+    val adminOrders: List<PaymentOrderInfo> = emptyList(),
+    val isUsersLoading: Boolean = false,
+    val isOrdersLoading: Boolean = false,
     val isVipBusy: Boolean = false,
     val vipMessage: String? = null,
     val vipError: String? = null,
@@ -89,11 +106,18 @@ class ProfileViewModel @Inject constructor(
         ProfileUiState(
             userName = user.userName,
             userEmail = user.userEmail,
+            firebaseUid = user.firebaseUid,
             isGuestMode = user.isGuestMode,
             emailVerified = user.emailVerified,
             subscription = user.subscription,
             isAdmin = user.isAdmin,
+            billingConfig = vip.billingConfig,
+            myOrders = vip.myOrders,
             adminPromoCodes = vip.adminPromoCodes,
+            adminUsers = vip.adminUsers,
+            adminOrders = vip.adminOrders,
+            isUsersLoading = vip.isUsersLoading,
+            isOrdersLoading = vip.isOrdersLoading,
             isVipBusy = vip.isBusy,
             vipMessage = vip.message,
             vipError = vip.error,
@@ -119,15 +143,311 @@ class ProfileViewModel @Inject constructor(
             if (sub != null) {
                 prefs.updateSubscription(sub)
             }
+            val config = withContext(Dispatchers.IO) {
+                TallyFirebase.fetchBillingConfig(appContext).getOrNull()
+            }
+            val myOrders = withContext(Dispatchers.IO) {
+                TallyFirebase.listMyPaymentOrders(appContext, profile.uid).getOrDefault(emptyList())
+            }
             val adminFlag = withContext(Dispatchers.IO) { TallyFirebase.checkIsAdmin(appContext, profile) }
             prefs.updateIsAdmin(adminFlag)
             if (adminFlag) {
+                vipFlow.value = vipFlow.value.copy(
+                    billingConfig = config,
+                    myOrders = myOrders,
+                    isUsersLoading = true,
+                    isOrdersLoading = true
+                )
                 val codes = withContext(Dispatchers.IO) {
                     TallyFirebase.listAdminPromoCodes(appContext, profile.uid).getOrDefault(emptyList())
                 }
-                vipFlow.value = vipFlow.value.copy(adminPromoCodes = codes)
+                val users = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminManagedUsers(appContext).getOrDefault(emptyList())
+                }
+                val allOrders = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    billingConfig = config,
+                    myOrders = myOrders,
+                    adminPromoCodes = codes,
+                    adminUsers = users,
+                    adminOrders = allOrders,
+                    isUsersLoading = false,
+                    isOrdersLoading = false
+                )
             } else {
-                vipFlow.value = vipFlow.value.copy(adminPromoCodes = emptyList())
+                vipFlow.value = vipFlow.value.copy(
+                    billingConfig = config,
+                    myOrders = myOrders,
+                    adminPromoCodes = emptyList(),
+                    adminUsers = emptyList(),
+                    adminOrders = emptyList(),
+                    isUsersLoading = false,
+                    isOrdersLoading = false
+                )
+            }
+        }
+    }
+
+    fun createPaymentOrder(planTier: SubscriptionTier) {
+        if (vipFlow.value.isBusy) return
+        val config = vipFlow.value.billingConfig ?: run {
+            vipFlow.value = vipFlow.value.copy(error = "Quản lý chưa cấu hình tài khoản ngân hàng.")
+            return
+        }
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.createPaymentOrder(appContext, prefs.userState.value.userName, planTier, config)
+            }
+            result.onSuccess { created ->
+                val updatedList = listOf(created) + vipFlow.value.myOrders.filterNot { it.orderId == created.orderId }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    myOrders = updatedList,
+                    message = "Đã tạo mã CK ${created.transferCode}. Vui lòng quét QR để thanh toán."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể tạo đơn chuyển khoản."
+                )
+            }
+        }
+    }
+
+    fun checkPaymentStatus() {
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val profile = withContext(Dispatchers.IO) { TallyFirebase.currentUser(appContext) }
+            if (profile == null) {
+                vipFlow.value = vipFlow.value.copy(isBusy = false)
+                return@launch
+            }
+            val sub = withContext(Dispatchers.IO) {
+                TallyFirebase.ensureRemoteSubscription(appContext, profile).getOrNull()
+            }
+            if (sub != null) prefs.updateSubscription(sub)
+            val orders = withContext(Dispatchers.IO) {
+                TallyFirebase.listMyPaymentOrders(appContext, profile.uid).getOrDefault(emptyList())
+            }
+            val paidNow = orders.any { it.status == "PAID" }
+            vipFlow.value = vipFlow.value.copy(
+                isBusy = false,
+                myOrders = orders,
+                message = if (paidNow) "Thanh toán đã được duyệt! Gói VIP đã kích hoạt." else "Đang chờ xác nhận chuyển khoản..."
+            )
+        }
+    }
+
+    fun saveBillingConfig(config: BillingConfig) {
+        val uid = prefs.userState.value.firebaseUid
+        if (uid.isBlank() || !prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.saveBillingConfig(appContext, uid, config)
+            }
+            result.onSuccess { saved ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    billingConfig = saved,
+                    message = "Đã lưu tài khoản ngân hàng nhận tiền."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể lưu cấu hình ngân hàng."
+                )
+            }
+        }
+    }
+
+    fun refreshAdminOrders() {
+        if (!prefs.userState.value.isAdmin) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isOrdersLoading = true)
+            val allOrders = withContext(Dispatchers.IO) {
+                TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+            }
+            vipFlow.value = vipFlow.value.copy(adminOrders = allOrders, isOrdersLoading = false)
+        }
+    }
+
+    fun approveOrder(order: PaymentOrderInfo) {
+        val adminUid = prefs.userState.value.firebaseUid
+        if (adminUid.isBlank() || !prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminApprovePaymentOrder(
+                    context = appContext,
+                    approvedBy = adminUid,
+                    order = order,
+                    bankRefNote = "Duyệt thủ công bởi quản lý"
+                )
+            }
+            result.onSuccess {
+                val allOrders = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+                }
+                val users = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAdminManagedUsers(appContext).getOrDefault(emptyList())
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminOrders = allOrders,
+                    adminUsers = users,
+                    message = "Đã duyệt đơn ${order.transferCode} & kích hoạt VIP."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể duyệt đơn."
+                )
+            }
+        }
+    }
+
+    fun rejectOrder(orderId: String, reason: String?) {
+        val adminUid = prefs.userState.value.firebaseUid
+        if (adminUid.isBlank() || !prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminRejectPaymentOrder(appContext, adminUid, orderId, reason)
+            }
+            result.onSuccess {
+                val allOrders = withContext(Dispatchers.IO) {
+                    TallyFirebase.listAllPaymentOrders(appContext).getOrDefault(emptyList())
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminOrders = allOrders,
+                    message = "Đã từ chối đơn chuyển khoản."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể từ chối đơn."
+                )
+            }
+        }
+    }
+
+    fun refreshAdminUsers() {
+        if (!prefs.userState.value.isAdmin) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isUsersLoading = true)
+            val users = withContext(Dispatchers.IO) {
+                TallyFirebase.listAdminManagedUsers(appContext).getOrDefault(emptyList())
+            }
+            vipFlow.value = vipFlow.value.copy(adminUsers = users, isUsersLoading = false)
+        }
+    }
+
+    fun setUserLock(
+        targetUid: String,
+        existingSub: SubscriptionInfo?,
+        isLocked: Boolean,
+        reason: String?
+    ) {
+        if (!prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminSetUserLock(appContext, targetUid, existingSub, isLocked, reason)
+            }
+            result.onSuccess { updatedSub ->
+                val updatedUsers = vipFlow.value.adminUsers.map { u ->
+                    if (u.uid == targetUid) u.copy(subscription = updatedSub) else u
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminUsers = updatedUsers,
+                    message = if (isLocked) "Đã khóa tài khoản." else "Đã mở khóa tài khoản."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể cập nhật trạng thái khóa."
+                )
+            }
+        }
+    }
+
+    fun grantUserVip(targetUid: String, existingSub: SubscriptionInfo?, durationDays: Int) {
+        if (!prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminGrantUserVip(appContext, targetUid, existingSub, durationDays)
+            }
+            result.onSuccess { updatedSub ->
+                val updatedUsers = vipFlow.value.adminUsers.map { u ->
+                    if (u.uid == targetUid) u.copy(subscription = updatedSub) else u
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminUsers = updatedUsers,
+                    message = "Đã cộng thêm $durationDays ngày VIP."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể cấp VIP."
+                )
+            }
+        }
+    }
+
+    fun grantUserLifetime(targetUid: String, existingSub: SubscriptionInfo?) {
+        if (!prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminGrantUserLifetime(appContext, targetUid, existingSub)
+            }
+            result.onSuccess { updatedSub ->
+                val updatedUsers = vipFlow.value.adminUsers.map { u ->
+                    if (u.uid == targetUid) u.copy(subscription = updatedSub) else u
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminUsers = updatedUsers,
+                    message = "Đã nâng cấp gói VIP Vĩnh viễn."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể nâng cấp vĩnh viễn."
+                )
+            }
+        }
+    }
+
+    fun revokeUserVip(targetUid: String, existingSub: SubscriptionInfo?) {
+        if (!prefs.userState.value.isAdmin || vipFlow.value.isBusy) return
+        viewModelScope.launch {
+            vipFlow.value = vipFlow.value.copy(isBusy = true, message = null, error = null)
+            val result = withContext(Dispatchers.IO) {
+                TallyFirebase.adminRevokeUserVip(appContext, targetUid, existingSub)
+            }
+            result.onSuccess { updatedSub ->
+                val updatedUsers = vipFlow.value.adminUsers.map { u ->
+                    if (u.uid == targetUid) u.copy(subscription = updatedSub) else u
+                }
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    adminUsers = updatedUsers,
+                    message = "Đã hạ tài khoản về gói Miễn phí."
+                )
+            }.onFailure { err ->
+                vipFlow.value = vipFlow.value.copy(
+                    isBusy = false,
+                    error = err.message ?: "Không thể hạ gói."
+                )
             }
         }
     }

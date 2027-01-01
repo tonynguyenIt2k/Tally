@@ -34,6 +34,8 @@ data class AppUserState(
     val trialEndsAtMs: Long = 0L,
     val vipSource: SubscriptionSource = SubscriptionSource.TRIAL,
     val lastPromoCode: String? = null,
+    val isLocked: Boolean = false,
+    val lockReason: String? = null,
     val isAdmin: Boolean = false
 ) {
     val subscription: SubscriptionInfo
@@ -43,7 +45,9 @@ data class AppUserState(
             vipUntilMs = vipUntilMs,
             trialEndsAtMs = trialEndsAtMs,
             source = vipSource,
-            lastPromoCode = lastPromoCode
+            lastPromoCode = lastPromoCode,
+            isLocked = isLocked,
+            lockReason = lockReason
         )
 }
 
@@ -102,6 +106,8 @@ class AppPreferences @Inject constructor(
             trialEndsAtMs = if (storedTrialEnd > 0L) storedTrialEnd else localTrialEnd,
             vipSource = SubscriptionSource.fromKey(runCatching { prefs.getString(KEY_VIP_SOURCE, null) }.getOrNull()),
             lastPromoCode = runCatching { prefs.getString(KEY_VIP_LAST_PROMO, null) }.getOrNull()?.takeIf { it.isNotBlank() },
+            isLocked = safeBool(KEY_VIP_IS_LOCKED, false),
+            lockReason = runCatching { prefs.getString(KEY_VIP_LOCK_REASON, null) }.getOrNull()?.takeIf { it.isNotBlank() },
             isAdmin = safeBool(KEY_IS_ADMIN, false)
         )
     }
@@ -164,6 +170,8 @@ class AppPreferences @Inject constructor(
             .putLong(KEY_VIP_TRIAL_ENDS_AT, 0L)
             .putString(KEY_VIP_SOURCE, SubscriptionSource.TRIAL.storageKey)
             .putString(KEY_VIP_LAST_PROMO, "")
+            .putBoolean(KEY_VIP_IS_LOCKED, false)
+            .putString(KEY_VIP_LOCK_REASON, "")
             .putBoolean(KEY_IS_ADMIN, false)
             .apply()
         _userState.value = readUserState()
@@ -176,6 +184,8 @@ class AppPreferences @Inject constructor(
             .putLong(KEY_VIP_TRIAL_ENDS_AT, sub.trialEndsAtMs)
             .putString(KEY_VIP_SOURCE, sub.source.storageKey)
             .putString(KEY_VIP_LAST_PROMO, sub.lastPromoCode.orEmpty())
+            .putBoolean(KEY_VIP_IS_LOCKED, sub.isLocked)
+            .putString(KEY_VIP_LOCK_REASON, sub.lockReason.orEmpty())
             .apply()
         _userState.value = readUserState()
     }
@@ -265,6 +275,8 @@ class AppPreferences @Inject constructor(
         private const val KEY_VIP_TRIAL_ENDS_AT = "vip_trial_ends_at_ms"
         private const val KEY_VIP_SOURCE = "vip_source"
         private const val KEY_VIP_LAST_PROMO = "vip_last_promo"
+        private const val KEY_VIP_IS_LOCKED = "vip_is_locked"
+        private const val KEY_VIP_LOCK_REASON = "vip_lock_reason"
         private const val KEY_IS_ADMIN = "is_admin_manager"
     }
 }

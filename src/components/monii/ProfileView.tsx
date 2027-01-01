@@ -12,7 +12,16 @@ import {
   ShieldAlert,
   Sun,
 } from 'lucide-react';
-import type { BudgetSettings, PromoCodeInfo, SubscriptionInfo, Transaction } from '../../types/monii';
+import type {
+  AdminManagedUser,
+  BillingConfig,
+  BudgetSettings,
+  PaymentOrderInfo,
+  PaymentPlanTier,
+  PromoCodeInfo,
+  SubscriptionInfo,
+  Transaction,
+} from '../../types/monii';
 import { formatVnd } from '../../data/seedData';
 import { VipSection } from './VipSection';
 
@@ -25,7 +34,40 @@ interface ProfileViewProps {
   lastSyncedAt: number | null;
   subscription: SubscriptionInfo | null;
   isAdmin: boolean;
+  currentAdminUid: string;
+  billingConfig: BillingConfig | null;
+  myOrders: PaymentOrderInfo[];
+  adminOrders: PaymentOrderInfo[];
+  adminOrdersLoading: boolean;
   adminPromoCodes: PromoCodeInfo[];
+  adminUsers: AdminManagedUser[];
+  adminUsersLoading: boolean;
+  onCreateOrder: (planTier: PaymentPlanTier) => Promise<PaymentOrderInfo>;
+  onCheckOrderStatus: () => Promise<void>;
+  onSaveBillingConfig: (config: BillingConfig) => Promise<void>;
+  onRefreshAdminOrders: () => Promise<void>;
+  onApproveOrder: (order: PaymentOrderInfo) => Promise<void>;
+  onRejectOrder: (orderId: string, reason?: string) => Promise<void>;
+  onRefreshAdminUsers: () => Promise<void>;
+  onSetUserLock: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null,
+    isLocked: boolean,
+    reason?: string
+  ) => Promise<void>;
+  onGrantUserVip: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null,
+    durationDays: number
+  ) => Promise<void>;
+  onGrantUserLifetime: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null
+  ) => Promise<void>;
+  onRevokeUserVip: (
+    targetUid: string,
+    existingSub: SubscriptionInfo | null
+  ) => Promise<void>;
   onRedeemPromoCode: (code: string) => Promise<string>;
   onCreatePromoCode: (input: {
     code: string;
@@ -52,7 +94,25 @@ export function ProfileView({
   lastSyncedAt,
   subscription,
   isAdmin,
+  currentAdminUid,
+  billingConfig,
+  myOrders,
+  adminOrders,
+  adminOrdersLoading,
   adminPromoCodes,
+  adminUsers,
+  adminUsersLoading,
+  onCreateOrder,
+  onCheckOrderStatus,
+  onSaveBillingConfig,
+  onRefreshAdminOrders,
+  onApproveOrder,
+  onRejectOrder,
+  onRefreshAdminUsers,
+  onSetUserLock,
+  onGrantUserVip,
+  onGrantUserLifetime,
+  onRevokeUserVip,
   onRedeemPromoCode,
   onCreatePromoCode,
   onTogglePromoActive,
@@ -193,8 +253,26 @@ export function ProfileView({
       <VipSection
         subscription={subscription}
         isAdmin={isAdmin}
+        currentAdminUid={currentAdminUid}
         isCloudVerified={isCloudVerified}
+        billingConfig={billingConfig}
+        myOrders={myOrders}
+        adminOrders={adminOrders}
+        adminOrdersLoading={adminOrdersLoading}
         adminPromoCodes={adminPromoCodes}
+        adminUsers={adminUsers}
+        adminUsersLoading={adminUsersLoading}
+        onCreateOrder={onCreateOrder}
+        onCheckOrderStatus={onCheckOrderStatus}
+        onSaveBillingConfig={onSaveBillingConfig}
+        onRefreshAdminOrders={onRefreshAdminOrders}
+        onApproveOrder={onApproveOrder}
+        onRejectOrder={onRejectOrder}
+        onRefreshAdminUsers={onRefreshAdminUsers}
+        onSetUserLock={onSetUserLock}
+        onGrantUserVip={onGrantUserVip}
+        onGrantUserLifetime={onGrantUserLifetime}
+        onRevokeUserVip={onRevokeUserVip}
         onRedeemCode={onRedeemPromoCode}
         onCreatePromoCode={onCreatePromoCode}
         onTogglePromoActive={onTogglePromoActive}

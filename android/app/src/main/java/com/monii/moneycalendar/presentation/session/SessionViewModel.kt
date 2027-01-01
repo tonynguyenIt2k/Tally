@@ -51,7 +51,9 @@ data class SessionUiState(
     val currentMonth: YearMonth = YearMonth.now(),
     val selectedDate: LocalDate = LocalDate.now(),
     val activeTourStep: Int? = null, // 0..4 matching GuidedTour.tsx
-    val hasVipAccess: Boolean = true
+    val hasVipAccess: Boolean = true,
+    val isAccountLocked: Boolean = false,
+    val accountLockReason: String? = null
 )
 
 private data class AuthTransientState(
@@ -135,7 +137,9 @@ class SessionViewModel @Inject constructor(
             currentMonth = month,
             selectedDate = date,
             activeTourStep = tourStep,
-            hasVipAccess = VipConstants.evaluateEntitlement(user.subscription).hasAccess
+            hasVipAccess = VipConstants.evaluateEntitlement(user.subscription).hasAccess,
+            isAccountLocked = user.subscription.isLocked,
+            accountLockReason = user.subscription.lockReason
         )
     }.stateIn(
         scope = viewModelScope,
@@ -151,7 +155,9 @@ class SessionViewModel @Inject constructor(
             firebaseUid = prefs.userState.value.firebaseUid,
             authProvider = prefs.userState.value.authProvider,
             emailVerified = prefs.userState.value.emailVerified,
-            hasVipAccess = prefs.hasVipOrTrialAccess()
+            hasVipAccess = prefs.hasVipOrTrialAccess(),
+            isAccountLocked = prefs.userState.value.subscription.isLocked,
+            accountLockReason = prefs.userState.value.subscription.lockReason
         )
     )
 
@@ -381,6 +387,20 @@ class SessionViewModel @Inject constructor(
         if (uid.isBlank()) return
         viewModelScope.launch {
             runCatching { TallyFirebase.pushBill(appContext, uid, bill) }
+        }
+    }
+
+    fun refreshSubscriptionStatus() {
+        viewModelScope.launch {
+            runCatching {
+                val profile = withContext(Dispatchers.IO) { TallyFirebase.currentUser(appContext) } ?: return@launch
+                val remoteSub = withContext(Dispatchers.IO) {
+                    TallyFirebase.ensureRemoteSubscription(appContext, profile).getOrNull()
+                }
+                if (remoteSub != null) {
+                    prefs.updateSubscription(remoteSub)
+                }
+            }
         }
     }
 

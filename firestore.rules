@@ -186,6 +186,15 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isSubDocUnlocked(subData) {
+      return !('isLocked' in subData) || subData.isLocked == false;
+    }
+
+    function isNotLocked(userId) {
+      return !exists(/databases/$(database)/documents/subscriptions/$(userId))
+        || isSubDocUnlocked(get(/databases/$(database)/documents/subscriptions/$(userId)).data);
+    }
+
     function isValidSubscription(data, userId) {
       return data.keys().hasAll([
           'uid',
@@ -203,17 +212,21 @@ service cloud.firestore {
           'trialEndsAt',
           'source',
           'lastPromoCode',
+          'isLocked',
+          'lockReason',
           'createdAt',
           'updatedAt'
         ])
         && data.uid is string
         && data.uid == userId
         && data.uid.size() <= 128
-        && data.tier in ['FREE', 'VIP_YEARLY']
+        && data.tier in ['FREE', 'VIP_MONTHLY', 'VIP_YEARLY', 'VIP_LIFETIME']
         && data.vipUntil is timestamp
         && data.trialEndsAt is timestamp
-        && data.source in ['TRIAL', 'PROMO', 'ADMIN']
+        && data.source in ['TRIAL', 'PROMO', 'ADMIN', 'BANK_TRANSFER']
         && (!('lastPromoCode' in data) || isValidPromoCodeId(data.lastPromoCode))
+        && (!('isLocked' in data) || data.isLocked is bool)
+        && (!('lockReason' in data) || (data.lockReason is string && data.lockReason.size() <= 160))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -276,6 +289,109 @@ service cloud.firestore {
         && data.redeemedAt is timestamp;
     }
 
+    function isValidBillingConfig(data) {
+      return data.keys().hasAll([
+          'bankCode',
+          'bankName',
+          'accountNumber',
+          'accountName',
+          'transferPrefix',
+          'autoApproveEnabled',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'bankCode',
+          'bankName',
+          'accountNumber',
+          'accountName',
+          'transferPrefix',
+          'autoApproveEnabled',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.bankCode is string
+        && data.bankCode.size() >= 2
+        && data.bankCode.size() <= 16
+        && data.bankCode.matches('^[A-Z0-9]+$')
+        && data.bankName is string
+        && data.bankName.size() >= 2
+        && data.bankName.size() <= 64
+        && data.accountNumber is string
+        && data.accountNumber.size() >= 6
+        && data.accountNumber.size() <= 32
+        && data.accountNumber.matches('^[A-Za-z0-9]+$')
+        && data.accountName is string
+        && data.accountName.size() >= 2
+        && data.accountName.size() <= 80
+        && data.transferPrefix is string
+        && data.transferPrefix.size() >= 2
+        && data.transferPrefix.size() <= 12
+        && data.transferPrefix.matches('^[A-Z0-9]+$')
+        && data.autoApproveEnabled is bool
+        && data.updatedBy is string
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPaymentOrder(data, orderId) {
+      return data.keys().hasAll([
+          'orderId',
+          'uid',
+          'userName',
+          'userEmail',
+          'planTier',
+          'amountVnd',
+          'durationDays',
+          'transferCode',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId',
+          'uid',
+          'userName',
+          'userEmail',
+          'planTier',
+          'amountVnd',
+          'durationDays',
+          'transferCode',
+          'status',
+          'bankRefNote',
+          'approvedBy',
+          'approvedAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.orderId is string
+        && data.orderId == orderId
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.userName is string
+        && data.userName.size() >= 1
+        && data.userName.size() <= 80
+        && data.userEmail is string
+        && data.userEmail.size() >= 3
+        && data.userEmail.size() <= 160
+        && (
+          (data.planTier == 'VIP_MONTHLY' && data.amountVnd == 89000 && data.durationDays == 30)
+          || (data.planTier == 'VIP_LIFETIME' && data.amountVnd == 299000 && data.durationDays == 0)
+        )
+        && data.amountVnd is int
+        && data.durationDays is int
+        && data.transferCode is string
+        && data.transferCode.size() >= 6
+        && data.transferCode.size() <= 24
+        && data.transferCode.matches('^[A-Z0-9]+$')
+        && data.status in ['PENDING', 'PAID', 'REJECTED']
+        && (!('bankRefNote' in data) || (data.bankRefNote is string && data.bankRefNote.size() <= 160))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 128))
+        && (!('approvedAt' in data) || data.approvedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidPromoSubscriptionRedemptionChecked(userId, newSub, oldSub) {
       let code = newSub.lastPromoCode;
       let promoBefore = get(/databases/$(database)/documents/promoCodes/$(code)).data;
@@ -313,10 +429,73 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Isolated VIP subscription & 3-day trial entitlement per user
+    // Manager-configured receiving bank account for VietQR VIP checkout
+    match /appConfig/{docId} {
+      allow get: if docId == 'billing' && isVerified();
+      allow list: if false;
+
+      allow create: if docId == 'billing'
+        && isAdmin()
+        && isValidBillingConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow update: if docId == 'billing'
+        && isAdmin()
+        && isValidBillingConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // User bank-transfer VIP orders (owner creates PENDING; only admin/auto-listener approves)
+    match /paymentOrders/{orderId} {
+      allow get: if isValidId(orderId) && isVerified() && (
+        isAdmin() || existing().uid == request.auth.uid
+      );
+      allow list: if isVerified() && (
+        (isAdmin() && resource.data.uid is string)
+        || resource.data.uid == request.auth.uid
+      );
+
+      allow create: if isValidId(orderId)
+        && isVerified()
+        && isNotLocked(request.auth.uid)
+        && isValidPaymentOrder(incoming(), orderId)
+        && incoming().uid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && !('approvedBy' in incoming())
+        && !('approvedAt' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(orderId)
+        && isAdmin()
+        && isValidPaymentOrder(incoming(), orderId)
+        && incoming().orderId == existing().orderId
+        && incoming().uid == existing().uid
+        && incoming().planTier == existing().planTier
+        && incoming().amountVnd == existing().amountVnd
+        && incoming().durationDays == existing().durationDays
+        && incoming().transferCode == existing().transferCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'bankRefNote',
+          'approvedBy',
+          'approvedAt',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Isolated VIP subscription, 3-day trial & lock status per user
     match /subscriptions/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
-      allow list: if false;
+      allow list: if isAdmin() && resource.data.uid is string;
 
       allow create: if isValidId(userId)
         && isVerified()
@@ -331,6 +510,8 @@ service cloud.firestore {
             && incoming().source == 'TRIAL'
             && incoming().vipUntil == request.time
             && !('lastPromoCode' in incoming())
+            && !('lockReason' in incoming())
+            && (!('isLocked' in incoming()) || incoming().isLocked == false)
             && incoming().trialEndsAt >= request.time + duration.value(71, 'h')
             && incoming().trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
           )
@@ -349,10 +530,13 @@ service cloud.firestore {
             'trialEndsAt',
             'source',
             'lastPromoCode',
+            'isLocked',
+            'lockReason',
             'updatedAt'
           ]))
           || (
             isOwner(userId)
+            && isSubDocUnlocked(existing())
             && incoming().trialEndsAt == existing().trialEndsAt
             && isValidPromoSubscriptionRedemption(userId, incoming(), existing())
           )
@@ -398,6 +582,7 @@ service cloud.firestore {
             && incoming().usedCount == existing().usedCount + 1
             && !exists(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(request.auth.uid))
             && existsAfter(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(request.auth.uid))
+            && isNotLocked(request.auth.uid)
             && getAfter(/databases/$(database)/documents/subscriptions/$(request.auth.uid)).data.lastPromoCode == code
           )
         );
@@ -412,6 +597,7 @@ service cloud.firestore {
           && isValidId(userId)
           && isOwner(userId)
           && isVerified()
+          && isNotLocked(userId)
           && isValidPromoRedemption(incoming(), code, userId)
           && incoming().redeemedAt == request.time
           && !exists(/databases/$(database)/documents/promoCodes/$(code)/redemptions/$(userId))
@@ -423,9 +609,9 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      // Strictly owner-only read/write to isolate PII (email)
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      // Strictly owner or verified admin read to isolate PII (email)
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid is string;
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -437,6 +623,7 @@ service cloud.firestore {
       allow update: if isValidId(userId)
         && isOwner(userId)
         && isVerified()
+        && isNotLocked(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
@@ -463,6 +650,7 @@ service cloud.firestore {
           && isValidId(transactionId)
           && isOwner(userId)
           && isVerified()
+          && isNotLocked(userId)
           && isValidTransaction(incoming(), userId)
           && incoming().createdAt == request.time;
 
@@ -470,6 +658,7 @@ service cloud.firestore {
           && isValidId(transactionId)
           && isOwner(userId)
           && isVerified()
+          && isNotLocked(userId)
           && isValidTransaction(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
@@ -483,7 +672,7 @@ service cloud.firestore {
             'photoPreset'
           ]);
 
-        allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId) && isVerified();
+        allow delete: if isValidId(userId) && isValidId(transactionId) && isOwner(userId) && isVerified() && isNotLocked(userId);
       }
 
       match /bills/{billId} {
@@ -496,6 +685,7 @@ service cloud.firestore {
           && isValidId(billId)
           && isOwner(userId)
           && isVerified()
+          && isNotLocked(userId)
           && isValidBill(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time;
@@ -504,6 +694,7 @@ service cloud.firestore {
           && isValidId(billId)
           && isOwner(userId)
           && isVerified()
+          && isNotLocked(userId)
           && isValidBill(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
@@ -521,7 +712,7 @@ service cloud.firestore {
             ])
           );
 
-        allow delete: if isValidId(userId) && isValidId(billId) && isOwner(userId) && isVerified();
+        allow delete: if isValidId(userId) && isValidId(billId) && isOwner(userId) && isVerified() && isNotLocked(userId);
       }
     }
   }

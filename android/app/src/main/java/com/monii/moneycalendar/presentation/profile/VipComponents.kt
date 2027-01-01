@@ -3,6 +3,9 @@ package com.monii.moneycalendar.presentation.profile
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,6 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -25,13 +30,19 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.monii.moneycalendar.domain.model.BillingConfig
 import com.monii.moneycalendar.domain.model.EntitlementStatus
+import com.monii.moneycalendar.domain.model.PaymentOrderInfo
 import com.monii.moneycalendar.domain.model.PromoCodeInfo
 import com.monii.moneycalendar.domain.model.SubscriptionInfo
+import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
 import com.monii.moneycalendar.util.formatVnd
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.URL
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -52,6 +63,11 @@ private fun generateRandomPromoCode(): String {
         repeat(6) { append(chars[Random.nextInt(chars.length)]) }
     }
     return "TALLY-$suffix"
+}
+
+private fun copyToClipboard(context: Context, label: String, text: String) {
+    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    cb?.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 @Composable
@@ -92,7 +108,7 @@ fun SponsoredAdBannerCard(
                 color = labelColor
             )
             Text(
-                text = "Nâng cấp VIP ${formatVnd(VipConstants.VIP_YEARLY_PRICE_VND)}/năm để tắt quảng cáo & tự ghi chuyển khoản.",
+                text = "VIP 89k/tháng · 299k vĩnh viễn — tắt quảng cáo & tự ghi chuyển khoản.",
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -108,7 +124,7 @@ fun SponsoredAdBannerCard(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "VIP 89k",
+                text = "Nâng cấp",
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
@@ -121,39 +137,86 @@ fun SponsoredAdBannerCard(
 @Composable
 fun VipAndPromoCard(
     subscription: SubscriptionInfo,
+    billingConfig: BillingConfig?,
+    myOrders: List<PaymentOrderInfo>,
     themeMode: AppThemeMode,
     isCloudVerified: Boolean,
     isBusy: Boolean,
     statusMessage: String?,
     errorMessage: String?,
+    onCreateOrder: (SubscriptionTier) -> Unit,
+    onCheckPaymentStatus: () -> Unit,
     onRedeemCode: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val palette = currentMoniiPalette(themeMode)
     val entitlement = VipConstants.evaluateEntitlement(subscription)
     var promoInput by remember { mutableStateOf("") }
+    var selectedPlan by remember { mutableStateOf(SubscriptionTier.VIP_LIFETIME) }
+    var copiedKey by remember { mutableStateOf<String?>(null) }
 
-    val (badgeBg, badgeFg, badgeText) = when (entitlement.status) {
-        EntitlementStatus.VIP -> Triple(
+    val activePendingOrder = remember(myOrders) {
+        myOrders.firstOrNull { it.status == "PENDING" }
+    }
+
+    val qrUrl = remember(billingConfig, activePendingOrder) {
+        if (billingConfig?.isConfigured == true && activePendingOrder != null) {
+            VipConstants.buildVietQrUrl(
+                config = billingConfig,
+                amountVnd = activePendingOrder.amountVnd,
+                transferCode = activePendingOrder.transferCode
+            )
+        } else {
+            null
+        }
+    }
+
+    var qrBitmap by remember(qrUrl) { mutableStateOf<Bitmap?>(null) }
+    var qrLoading by remember(qrUrl) { mutableStateOf(false) }
+
+    LaunchedEffect(qrUrl) {
+        if (qrUrl == null) {
+            qrBitmap = null
+            qrLoading = false
+            return@LaunchedEffect
+        }
+        qrLoading = true
+        qrBitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                URL(qrUrl).openStream().use { stream -> BitmapFactory.decodeStream(stream) }
+            }.getOrNull()
+        }
+        qrLoading = false
+    }
+
+    val (badgeBg, badgeFg, badgeText) = when {
+        entitlement.isLifetime -> Triple(
+            if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
+            if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
+            "VIP · Vĩnh viễn"
+        )
+        entitlement.status == EntitlementStatus.VIP -> Triple(
             if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
             if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
             "VIP · ${entitlement.daysLeft}d"
         )
-        EntitlementStatus.TRIAL -> Triple(
+        entitlement.status == EntitlementStatus.TRIAL -> Triple(
             palette.primarySoftBg,
             palette.primarySoftText,
             "Thử · ${entitlement.daysLeft}d"
         )
-        EntitlementStatus.EXPIRED -> Triple(
+        else -> Triple(
             palette.emptyCellBg,
             palette.emptyCellText,
             "Miễn phí"
         )
     }
 
-    val subtitleText = when (entitlement.status) {
-        EntitlementStatus.VIP -> "Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}"
-        EntitlementStatus.TRIAL -> "Dùng thử free 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}"
-        EntitlementStatus.EXPIRED -> "Hết hạn dùng thử — nâng cấp hoặc nhập mã"
+    val subtitleText = when {
+        entitlement.isLifetime -> "Đã kích hoạt trọn đời · Không cần gia hạn"
+        entitlement.status == EntitlementStatus.VIP -> "Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}"
+        entitlement.status == EntitlementStatus.TRIAL -> "Dùng thử free 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}"
+        else -> "Hết hạn dùng thử — chọn gói hoặc nhập mã"
     }
 
     Surface(
@@ -185,8 +248,8 @@ fun VipAndPromoCard(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = "Tally VIP · 89.000 ₫ / năm",
-                        fontSize = 13.5.sp,
+                        text = "Tally VIP",
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -225,20 +288,235 @@ fun VipAndPromoCard(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(palette.subtleBg)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            ) {
+            // 2-Plan VietQR Bank Transfer Checkout
+            if (!entitlement.isLifetime) {
+                HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
                 Text(
-                    text = "Gói năm chỉ 89.000 ₫/năm (~7.400 ₫/tháng). Liên hệ quản lý để nhận mã kích hoạt VIP và nhập ngay bên dưới.",
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "Đăng ký & Chuyển khoản VietQR",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    VipPlanOptionCard(
+                        title = "1 tháng",
+                        price = formatVnd(VipConstants.VIP_MONTHLY_PRICE_VND),
+                        sub = "30 ngày VIP",
+                        selected = selectedPlan == SubscriptionTier.VIP_MONTHLY,
+                        themeMode = themeMode,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedPlan = SubscriptionTier.VIP_MONTHLY }
+                    )
+                    VipPlanOptionCard(
+                        title = "Vĩnh viễn",
+                        price = formatVnd(VipConstants.VIP_LIFETIME_PRICE_VND),
+                        sub = "Trọn đời · Tiết kiệm",
+                        selected = selectedPlan == SubscriptionTier.VIP_LIFETIME,
+                        themeMode = themeMode,
+                        modifier = Modifier.weight(1f),
+                        onClick = { selectedPlan = SubscriptionTier.VIP_LIFETIME }
+                    )
+                }
+
+                if (billingConfig?.isConfigured != true) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.subtleBg)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = "Quản lý chưa thiết lập tài khoản ngân hàng nhận tiền. Bạn vẫn có thể nhập mã khuyến mại VIP bên dưới.",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Button(
+                        onClick = { onCreateOrder(selectedPlan) },
+                        enabled = !isBusy && isCloudVerified,
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Icon(Icons.Rounded.QrCode2, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val priceLabel = if (selectedPlan == SubscriptionTier.VIP_LIFETIME) {
+                            "Tạo mã QR · ${formatVnd(VipConstants.VIP_LIFETIME_PRICE_VND)}"
+                        } else {
+                            "Tạo mã QR · ${formatVnd(VipConstants.VIP_MONTHLY_PRICE_VND)}"
+                        }
+                        Text(if (isBusy) "Đang tạo đơn..." else priceLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Active Pending Order + VietQR Preview
+                    if (activePendingOrder != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(palette.subtleBg)
+                                .border(1.dp, palette.cardBorder, RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Quét VietQR để tự động duyệt VIP",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = palette.primarySoftText
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(184.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color.White)
+                                    .border(1.dp, palette.cardBorder, RoundedCornerShape(14.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                when {
+                                    qrLoading -> CircularProgressIndicator(
+                                        modifier = Modifier.size(26.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = palette.primary
+                                    )
+                                    qrBitmap != null -> Image(
+                                        bitmap = qrBitmap!!.asImageBitmap(),
+                                        contentDescription = "Mã VietQR chuyển khoản",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(6.dp)
+                                    )
+                                    else -> Text(
+                                        text = "Không tải được ảnh QR.\nChuyển khoản thủ công bên dưới.",
+                                        fontSize = 10.sp,
+                                        color = Color(0xFF475569),
+                                        modifier = Modifier.padding(10.dp)
+                                    )
+                                }
+                            }
+
+                            BankCopyRow(
+                                label = "Ngân hàng",
+                                value = "${billingConfig.bankName} (${billingConfig.bankCode})",
+                                copied = false,
+                                copyable = false,
+                                onCopy = {}
+                            )
+                            BankCopyRow(
+                                label = "Số TK",
+                                value = billingConfig.accountNumber,
+                                copied = copiedKey == "stk",
+                                copyable = true,
+                                onCopy = {
+                                    copyToClipboard(context, "Số tài khoản", billingConfig.accountNumber)
+                                    copiedKey = "stk"
+                                }
+                            )
+                            BankCopyRow(
+                                label = "Chủ TK",
+                                value = billingConfig.accountName,
+                                copied = false,
+                                copyable = false,
+                                onCopy = {}
+                            )
+                            BankCopyRow(
+                                label = "Số tiền",
+                                value = formatVnd(activePendingOrder.amountVnd),
+                                copied = copiedKey == "amount",
+                                copyable = true,
+                                onCopy = {
+                                    copyToClipboard(context, "Số tiền", activePendingOrder.amountVnd.toString())
+                                    copiedKey = "amount"
+                                }
+                            )
+                            BankCopyRow(
+                                label = "Nội dung CK",
+                                value = activePendingOrder.transferCode,
+                                copied = copiedKey == "code",
+                                copyable = true,
+                                onCopy = {
+                                    copyToClipboard(context, "Nội dung chuyển khoản", activePendingOrder.transferCode)
+                                    copiedKey = "code"
+                                }
+                            )
+
+                            Text(
+                                text = "Chuyển đúng số tiền và nội dung để hệ thống tự động gia hạn ngay khi nhận được thông báo ngân hàng.",
+                                fontSize = 10.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            OutlinedButton(
+                                onClick = onCheckPaymentStatus,
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                            ) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Kiểm tra trạng thái thanh toán", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
+
+            if (myOrders.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "Lịch sử đơn của bạn",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    myOrders.take(4).forEach { ord ->
+                        val (fg, label) = when (ord.status) {
+                            "PAID" -> Color(0xFF15803D) to "Đã duyệt"
+                            "REJECTED" -> Color(0xFFB91C1C) to "Từ chối"
+                            else -> Color(0xFFB45309) to "Chờ CK"
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.subtleBg)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${ord.transferCode} · ${if (ord.planTier == SubscriptionTier.VIP_LIFETIME) "Vĩnh viễn" else "1 tháng"} (${formatVnd(ord.amountVnd)})",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (themeMode.isDark && ord.status == "PAID") Color(0xFF86EFAC) else fg
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -273,7 +551,7 @@ fun VipAndPromoCard(
 
             if (!isCloudVerified) {
                 Text(
-                    text = "Đăng nhập & xác minh email để nhập mã khuyến mại VIP.",
+                    text = "Đăng nhập & xác minh email để chuyển khoản hoặc nhập mã VIP.",
                     fontSize = 10.5.sp,
                     color = if (themeMode.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
                 )
@@ -292,6 +570,80 @@ fun VipAndPromoCard(
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VipPlanOptionCard(
+    title: String,
+    price: String,
+    sub: String,
+    selected: Boolean,
+    themeMode: AppThemeMode,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val palette = currentMoniiPalette(themeMode)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (selected) palette.primarySoftBg else palette.subtleBg)
+            .border(
+                width = if (selected) 1.5.dp else 1.dp,
+                color = if (selected) palette.primary else palette.cardBorder,
+                shape = RoundedCornerShape(14.dp)
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = title,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = if (selected) palette.primarySoftText else MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = price,
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = sub,
+            fontSize = 10.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun BankCopyRow(
+    label: String,
+    value: String,
+    copied: Boolean,
+    copyable: Boolean,
+    onCopy: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(value, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (copyable) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = "Sao chép",
+                    modifier = Modifier
+                        .size(15.dp)
+                        .clickable(onClick = onCopy)
                 )
             }
         }

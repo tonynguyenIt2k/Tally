@@ -230,13 +230,13 @@
         },
         "tier": {
           "type": "string",
-          "enum": ["FREE", "VIP_YEARLY"],
+          "enum": ["FREE", "VIP_MONTHLY", "VIP_YEARLY", "VIP_LIFETIME"],
           "description": "Current subscription tier."
         },
         "vipUntil": {
           "type": "string",
           "format": "date-time",
-          "description": "VIP expiration timestamp (equals createdAt when no paid/promo VIP active)."
+          "description": "VIP expiration timestamp (far future for lifetime, equals createdAt when no paid/promo VIP active)."
         },
         "trialEndsAt": {
           "type": "string",
@@ -245,7 +245,7 @@
         },
         "source": {
           "type": "string",
-          "enum": ["TRIAL", "PROMO", "ADMIN"],
+          "enum": ["TRIAL", "PROMO", "ADMIN", "BANK_TRANSFER"],
           "description": "Source of the latest entitlement update."
         },
         "lastPromoCode": {
@@ -254,6 +254,15 @@
           "maxLength": 32,
           "pattern": "^[A-Z0-9_\\-]+$",
           "description": "Most recent redeemed promo code."
+        },
+        "isLocked": {
+          "type": "boolean",
+          "description": "Admin-controlled account lock status."
+        },
+        "lockReason": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional reason shown when an account is locked."
         },
         "createdAt": {
           "type": "string",
@@ -366,6 +375,165 @@
         }
       },
       "required": ["uid", "code", "redeemedAt"]
+    },
+    "BillingConfig": {
+      "title": "BillingConfig",
+      "description": "Manager-configured bank transfer account and auto-approval setting for VietQR VIP checkout.",
+      "type": "object",
+      "properties": {
+        "bankCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "VietQR short bank code (e.g. MB, VCB, TCB, BIDV, ACB)."
+        },
+        "bankName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "description": "Display bank name."
+        },
+        "accountNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Za-z0-9]+$",
+          "description": "Receiving bank account number."
+        },
+        "accountName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80,
+          "description": "Receiving account holder name."
+        },
+        "transferPrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Memo prefix prepended to generated transfer codes."
+        },
+        "autoApproveEnabled": {
+          "type": "boolean",
+          "description": "Whether incoming matching bank notifications on the manager Android phone auto-approve orders."
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who last updated billing config."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "bankCode",
+        "bankName",
+        "accountNumber",
+        "accountName",
+        "transferPrefix",
+        "autoApproveEnabled",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "PaymentOrder": {
+      "title": "PaymentOrder",
+      "description": "User bank-transfer VIP registration/renewal order awaiting admin or auto-notification approval.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Document ID of the payment order."
+        },
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the buyer."
+        },
+        "userName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Buyer display name."
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160,
+          "description": "Buyer email (restricted to owner and admin)."
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["VIP_MONTHLY", "VIP_LIFETIME"],
+          "description": "Requested plan tier."
+        },
+        "amountVnd": {
+          "type": "integer",
+          "description": "Exact order price in VND (89000 monthly, 299000 lifetime)."
+        },
+        "durationDays": {
+          "type": "integer",
+          "description": "30 for monthly, 0 for lifetime."
+        },
+        "transferCode": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]+$",
+          "description": "Unique bank transfer memo code without spaces."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "PAID", "REJECTED"],
+          "description": "Order approval status."
+        },
+        "bankRefNote": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional bank reference or rejection note."
+        },
+        "approvedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Admin UID or AUTO_BANK_NOTIF."
+        },
+        "approvedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server approval timestamp."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "orderId",
+        "uid",
+        "userName",
+        "userEmail",
+        "planTier",
+        "amountVnd",
+        "durationDays",
+        "transferCode",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -396,6 +564,14 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
       "description": "Server/console-managed admin role registry (read-only by owner)."
+    },
+    "/appConfig/billing": {
+      "schema": { "$ref": "#/entities/BillingConfig" },
+      "description": "Manager-configured receiving bank account and auto-approve setting."
+    },
+    "/paymentOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/PaymentOrder" },
+      "description": "User bank-transfer VIP orders approved by admin or manager Android bank notification listener."
     }
   }
 }
