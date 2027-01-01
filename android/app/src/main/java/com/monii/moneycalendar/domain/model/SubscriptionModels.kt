@@ -46,7 +46,11 @@ data class SubscriptionInfo(
     val source: SubscriptionSource = SubscriptionSource.TRIAL,
     val lastPromoCode: String? = null,
     val isLocked: Boolean = false,
-    val lockReason: String? = null
+    val lockReason: String? = null,
+    val lockedUntilMs: Long = 0L,
+    val isPermanentLock: Boolean = false,
+    val lastDeviceId: String? = null,
+    val trialEligible: Boolean = true
 )
 
 data class AdminManagedUser(
@@ -206,11 +210,21 @@ object VipConstants {
         return "https://img.vietqr.io/image/$bank-$acc-compact2.png?amount=$amountVnd&addInfo=$info&accountName=$name"
     }
 
+    fun isCurrentlyLocked(
+        sub: SubscriptionInfo?,
+        nowMs: Long = System.currentTimeMillis()
+    ): Boolean {
+        if (sub == null || !sub.isLocked) return false
+        if (sub.isPermanentLock) return true
+        if (sub.lockedUntilMs > 0L && sub.lockedUntilMs <= nowMs) return false
+        return true
+    }
+
     fun evaluateEntitlement(
         sub: SubscriptionInfo,
         nowMs: Long = System.currentTimeMillis()
     ): EntitlementSnapshot {
-        if (sub.isLocked) {
+        if (isCurrentlyLocked(sub, nowMs)) {
             return EntitlementSnapshot(
                 status = EntitlementStatus.EXPIRED,
                 hasAccess = false,

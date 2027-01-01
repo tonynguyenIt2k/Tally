@@ -8,6 +8,7 @@ import com.monii.moneycalendar.domain.model.SubscriptionSource
 import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
+import com.monii.moneycalendar.util.AppLanguage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +37,12 @@ data class AppUserState(
     val lastPromoCode: String? = null,
     val isLocked: Boolean = false,
     val lockReason: String? = null,
-    val isAdmin: Boolean = false
+    val lockedUntilMs: Long = 0L,
+    val isPermanentLock: Boolean = false,
+    val lastDeviceId: String? = null,
+    val trialEligible: Boolean = true,
+    val isAdmin: Boolean = false,
+    val appLanguage: AppLanguage = AppLanguage.VI
 ) {
     val subscription: SubscriptionInfo
         get() = SubscriptionInfo(
@@ -47,7 +53,11 @@ data class AppUserState(
             source = vipSource,
             lastPromoCode = lastPromoCode,
             isLocked = isLocked,
-            lockReason = lockReason
+            lockReason = lockReason,
+            lockedUntilMs = lockedUntilMs,
+            isPermanentLock = isPermanentLock,
+            lastDeviceId = lastDeviceId,
+            trialEligible = trialEligible
         )
 }
 
@@ -108,7 +118,12 @@ class AppPreferences @Inject constructor(
             lastPromoCode = runCatching { prefs.getString(KEY_VIP_LAST_PROMO, null) }.getOrNull()?.takeIf { it.isNotBlank() },
             isLocked = safeBool(KEY_VIP_IS_LOCKED, false),
             lockReason = runCatching { prefs.getString(KEY_VIP_LOCK_REASON, null) }.getOrNull()?.takeIf { it.isNotBlank() },
-            isAdmin = safeBool(KEY_IS_ADMIN, false)
+            lockedUntilMs = safeLong(KEY_VIP_LOCKED_UNTIL_MS, 0L),
+            isPermanentLock = safeBool(KEY_VIP_IS_PERMANENT_LOCK, false),
+            lastDeviceId = runCatching { prefs.getString(KEY_VIP_LAST_DEVICE_ID, null) }.getOrNull()?.takeIf { it.isNotBlank() },
+            trialEligible = safeBool(KEY_VIP_TRIAL_ELIGIBLE, true),
+            isAdmin = safeBool(KEY_IS_ADMIN, false),
+            appLanguage = AppLanguage.fromCode(runCatching { prefs.getString(KEY_APP_LANGUAGE, null) }.getOrNull())
         )
     }
 
@@ -172,6 +187,10 @@ class AppPreferences @Inject constructor(
             .putString(KEY_VIP_LAST_PROMO, "")
             .putBoolean(KEY_VIP_IS_LOCKED, false)
             .putString(KEY_VIP_LOCK_REASON, "")
+            .putLong(KEY_VIP_LOCKED_UNTIL_MS, 0L)
+            .putBoolean(KEY_VIP_IS_PERMANENT_LOCK, false)
+            .putString(KEY_VIP_LAST_DEVICE_ID, "")
+            .putBoolean(KEY_VIP_TRIAL_ELIGIBLE, true)
             .putBoolean(KEY_IS_ADMIN, false)
             .apply()
         _userState.value = readUserState()
@@ -186,7 +205,16 @@ class AppPreferences @Inject constructor(
             .putString(KEY_VIP_LAST_PROMO, sub.lastPromoCode.orEmpty())
             .putBoolean(KEY_VIP_IS_LOCKED, sub.isLocked)
             .putString(KEY_VIP_LOCK_REASON, sub.lockReason.orEmpty())
+            .putLong(KEY_VIP_LOCKED_UNTIL_MS, sub.lockedUntilMs)
+            .putBoolean(KEY_VIP_IS_PERMANENT_LOCK, sub.isPermanentLock)
+            .putString(KEY_VIP_LAST_DEVICE_ID, sub.lastDeviceId.orEmpty())
+            .putBoolean(KEY_VIP_TRIAL_ELIGIBLE, sub.trialEligible)
             .apply()
+        _userState.value = readUserState()
+    }
+
+    fun setAppLanguage(lang: AppLanguage) {
+        prefs.edit().putString(KEY_APP_LANGUAGE, lang.code).apply()
         _userState.value = readUserState()
     }
 
@@ -277,6 +305,11 @@ class AppPreferences @Inject constructor(
         private const val KEY_VIP_LAST_PROMO = "vip_last_promo"
         private const val KEY_VIP_IS_LOCKED = "vip_is_locked"
         private const val KEY_VIP_LOCK_REASON = "vip_lock_reason"
+        private const val KEY_VIP_LOCKED_UNTIL_MS = "vip_locked_until_ms"
+        private const val KEY_VIP_IS_PERMANENT_LOCK = "vip_is_permanent_lock"
+        private const val KEY_VIP_LAST_DEVICE_ID = "vip_last_device_id"
+        private const val KEY_VIP_TRIAL_ELIGIBLE = "vip_trial_eligible"
         private const val KEY_IS_ADMIN = "is_admin_manager"
+        private const val KEY_APP_LANGUAGE = "app_language"
     }
 }

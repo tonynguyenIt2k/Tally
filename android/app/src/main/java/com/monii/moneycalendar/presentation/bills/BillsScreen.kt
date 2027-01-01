@@ -30,15 +30,21 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.monii.moneycalendar.domain.model.Bill
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.presentation.theme.*
-import com.monii.moneycalendar.util.formatFullDate
+import com.monii.moneycalendar.util.AppLanguage
+import com.monii.moneycalendar.util.LocalAppLanguage
+import com.monii.moneycalendar.util.displayLabel
+import com.monii.moneycalendar.util.formatFullDateByLang
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import java.time.LocalDate
 import java.util.UUID
 
-private enum class BillFilter(val label: String) {
-    ALL("Tất cả"),
-    UNPAID("Chưa trả"),
-    PAID("Đã trả")
+private enum class BillFilter(val labelVi: String, val labelEn: String) {
+    ALL("Tất cả", "All"),
+    UNPAID("Chưa trả", "Unpaid"),
+    PAID("Đã trả", "Paid");
+
+    fun label(lang: AppLanguage): String = if (lang.isEn) labelEn else labelVi
 }
 
 @Composable
@@ -93,7 +99,7 @@ fun BillsScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "CẦN THANH TOÁN (${state.unpaidCount})",
+                        text = "${tr("CẦN THANH TOÁN", "TO PAY")} (${state.unpaidCount})",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp,
@@ -106,7 +112,7 @@ fun BillsScreen(
                         color = Color.White
                     )
                     Text(
-                        text = "Đã trả trong kỳ: ${formatVnd(state.totalPaidVnd)}",
+                        text = "${tr("Đã trả trong kỳ", "Paid this cycle")}: ${formatVnd(state.totalPaidVnd)}",
                         fontSize = 11.sp,
                         color = palette.heroSubText.copy(alpha = 0.88f)
                     )
@@ -122,7 +128,7 @@ fun BillsScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, tint = palette.heroDeep, modifier = Modifier.size(16.dp))
-                    Text("Thêm", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.heroDeep)
+                    Text(tr("Thêm", "Add"), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = palette.heroDeep)
                 }
             }
         }
@@ -137,11 +143,11 @@ fun BillsScreen(
                     .border(1.dp, if (isDarkTheme) Color(0xFF2B3A33) else Color(0xFFE2EAE3), RoundedCornerShape(22.dp))
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Hóa đơn mới", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                    Text(tr("Hóa đơn mới", "New bill"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = title,
                         onValueChange = { title = it },
-                        label = { Text("Tên hóa đơn (VD: Tiền điện, Internet...)") },
+                        label = { Text(tr("Tên hóa đơn (VD: Tiền điện, Internet...)", "Bill name (e.g. Electric, Internet...)")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -149,7 +155,7 @@ fun BillsScreen(
                         OutlinedTextField(
                             value = amountText,
                             onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                            label = { Text("Số tiền (VND)") },
+                            label = { Text(tr("Số tiền (VND)", "Amount (VND)")) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -194,7 +200,7 @@ fun BillsScreen(
                                     .clickable { category = cat }
                                     .padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
-                                Text(cat.labelVi, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(cat.displayLabel(LocalAppLanguage.current), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -206,10 +212,10 @@ fun BillsScreen(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Checkbox(checked = recurring, onCheckedChange = { recurring = it })
-                            Text("Hàng tháng", fontSize = 12.5.sp)
+                            Text(tr("Hàng tháng", "Monthly"), fontSize = 12.5.sp)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { showForm = false }) { Text("Hủy") }
+                            TextButton(onClick = { showForm = false }) { Text(tr("Hủy", "Cancel")) }
                             Button(
                                 onClick = {
                                     val numeric = amountText.toLongOrNull() ?: 0L
@@ -234,7 +240,7 @@ fun BillsScreen(
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.primary, contentColor = Color.White),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Lưu hóa đơn", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(tr("Lưu hóa đơn", "Save bill"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -251,6 +257,7 @@ fun BillsScreen(
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val lang = LocalAppLanguage.current
             BillFilter.entries.forEach { itemFilter ->
                 val active = filter == itemFilter
                 Box(
@@ -263,7 +270,7 @@ fun BillsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = itemFilter.label,
+                        text = itemFilter.label(lang),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (active) palette.headerTitle else palette.navInactiveFg
@@ -280,7 +287,7 @@ fun BillsScreen(
                 modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
             ) {
                 Text(
-                    text = "Không có hóa đơn nào trong mục này.",
+                    text = tr("Không có hóa đơn nào trong mục này.", "No bills in this filter."),
                     fontSize = 13.sp,
                     color = Color(0xFF73847B),
                     modifier = Modifier.padding(28.dp)
@@ -333,8 +340,9 @@ fun BillsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Rounded.DateRange, contentDescription = null, modifier = Modifier.size(12.dp), tint = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B))
+                                val billLang = LocalAppLanguage.current
                                 Text(
-                                    text = "${formatFullDate(bill.dueDate)} · ${bill.category.labelVi}",
+                                    text = "${formatFullDateByLang(bill.dueDate, billLang)} · ${bill.category.displayLabel(billLang)}",
                                     fontSize = 11.sp,
                                     color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B),
                                     maxLines = 1,

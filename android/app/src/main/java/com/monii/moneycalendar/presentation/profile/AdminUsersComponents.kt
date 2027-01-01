@@ -33,7 +33,10 @@ import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
+import com.monii.moneycalendar.util.AppLanguage
+import com.monii.moneycalendar.util.LocalAppLanguage
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -47,19 +50,30 @@ private fun formatAdminDateVi(ms: Long): String {
     }.getOrDefault("—")
 }
 
-private fun sourceLabelVi(source: SubscriptionSource): String = when (source) {
-    SubscriptionSource.BANK_TRANSFER -> "Chuyển khoản"
-    SubscriptionSource.PROMO -> "Mã KM"
-    SubscriptionSource.ADMIN -> "Quản lý cấp"
-    SubscriptionSource.TRIAL -> "Dùng thử"
+private fun sourceLabel(source: SubscriptionSource, lang: AppLanguage): String = if (lang.isEn) {
+    when (source) {
+        SubscriptionSource.BANK_TRANSFER -> "Bank transfer"
+        SubscriptionSource.PROMO -> "Promo code"
+        SubscriptionSource.ADMIN -> "Admin grant"
+        SubscriptionSource.TRIAL -> "Trial"
+    }
+} else {
+    when (source) {
+        SubscriptionSource.BANK_TRANSFER -> "Chuyển khoản"
+        SubscriptionSource.PROMO -> "Mã KM"
+        SubscriptionSource.ADMIN -> "Quản lý cấp"
+        SubscriptionSource.TRIAL -> "Dùng thử"
+    }
 }
 
-private enum class UserFilter(val label: String) {
-    ALL("Tất cả"),
-    VIP("VIP"),
-    TRIAL("Dùng thử"),
-    EXPIRED("Hết hạn"),
-    LOCKED("Đã khóa")
+private enum class UserFilter(val labelVi: String, val labelEn: String) {
+    ALL("Tất cả", "All"),
+    VIP("VIP", "VIP"),
+    TRIAL("Dùng thử", "Trial"),
+    EXPIRED("Hết hạn", "Expired"),
+    LOCKED("Đã khóa", "Locked");
+
+    fun label(lang: AppLanguage): String = if (lang.isEn) labelEn else labelVi
 }
 
 @Composable
@@ -76,6 +90,7 @@ fun AdminUsersManagerCard(
     onRevokeVip: (targetUid: String, existingSub: SubscriptionInfo?) -> Unit
 ) {
     val palette = currentMoniiPalette(themeMode)
+    val lang = LocalAppLanguage.current
     var search by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf(UserFilter.ALL) }
     var lockDialogTarget by remember { mutableStateOf<AdminManagedUser?>(null) }
@@ -89,7 +104,7 @@ fun AdminUsersManagerCard(
             val sub = u.subscription
             if (u.uid == currentAdminUid) {
                 vip++
-            } else if (sub?.isLocked == true) {
+            } else if (VipConstants.isCurrentlyLocked(sub)) {
                 locked++
             } else if (sub != null) {
                 val ent = VipConstants.evaluateEntitlement(sub)
@@ -108,7 +123,7 @@ fun AdminUsersManagerCard(
         users.filter { u ->
             val sub = u.subscription
             val isSelf = u.uid == currentAdminUid
-            val isLocked = !isSelf && sub?.isLocked == true
+            val isLocked = !isSelf && VipConstants.isCurrentlyLocked(sub)
             val ent = sub?.let { VipConstants.evaluateEntitlement(it) }
             val matchesFilter = when (activeFilter) {
                 UserFilter.ALL -> true
@@ -211,7 +226,7 @@ fun AdminUsersManagerCard(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Quản lý người dùng",
+                        text = tr("Quản lý người dùng", "User management"),
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -223,7 +238,7 @@ fun AdminUsersManagerCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = "Tải lại danh sách",
+                        contentDescription = tr("Tải lại danh sách", "Reload list"),
                         tint = palette.primarySoftText,
                         modifier = Modifier.size(18.dp)
                     )
@@ -235,7 +250,7 @@ fun AdminUsersManagerCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                AdminStatTile("Tổng", users.size.toString(), palette.subtleBg, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
+                AdminStatTile(tr("Tổng", "Total"), users.size.toString(), palette.subtleBg, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f))
                 AdminStatTile(
                     "VIP",
                     stats.first.toString(),
@@ -244,14 +259,14 @@ fun AdminUsersManagerCard(
                     Modifier.weight(1f)
                 )
                 AdminStatTile(
-                    "Dùng thử",
+                    tr("Dùng thử", "Trial"),
                     stats.second.toString(),
                     palette.primarySoftBg,
                     palette.primarySoftText,
                     Modifier.weight(1f)
                 )
                 AdminStatTile(
-                    "Đã khóa",
+                    tr("Đã khóa", "Locked"),
                     stats.third.toString(),
                     if (themeMode.isDark) Color(0xFF3B1D20) else Color(0xFFFEE2E2),
                     if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
@@ -262,7 +277,7 @@ fun AdminUsersManagerCard(
             OutlinedTextField(
                 value = search,
                 onValueChange = { search = it },
-                placeholder = { Text("Tìm tên, email hoặc UID...", fontSize = 12.sp) },
+                placeholder = { Text(tr("Tìm tên, email hoặc UID...", "Search name, email or UID..."), fontSize = 12.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -284,7 +299,7 @@ fun AdminUsersManagerCard(
                             .padding(horizontal = 11.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = f.label,
+                            text = f.label(lang),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selected) Color.White else palette.primarySoftText
@@ -316,25 +331,31 @@ fun AdminUsersManagerCard(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         filtered.forEach { user ->
                             val sub = user.subscription
-                            val isLocked = sub?.isLocked == true
+                            val isLocked = VipConstants.isCurrentlyLocked(sub)
                             val isSelf = user.uid == currentAdminUid
                             val ent = sub?.let { VipConstants.evaluateEntitlement(it) }
+
+                            val lockBadgeText = when {
+                                sub?.isPermanentLock == true -> tr("Khóa vĩnh viễn", "Perm locked")
+                                sub != null && sub.lockedUntilMs > System.currentTimeMillis() -> tr("Khóa 3 ngày", "3-day lock")
+                                else -> tr("Đã khóa", "Locked")
+                            }
 
                             val (planBg, planFg, planLabel) = when {
                                 isSelf -> Triple(
                                     if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
                                     if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
-                                    "Quản lý"
+                                    tr("Quản lý", "Admin")
                                 )
                                 isLocked -> Triple(
                                     if (themeMode.isDark) Color(0xFF3B1D20) else Color(0xFFFEE2E2),
                                     if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
-                                    "Đã khóa"
+                                    lockBadgeText
                                 )
                                 ent?.isLifetime == true -> Triple(
                                     if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
                                     if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
-                                    "Vĩnh viễn"
+                                    tr("Vĩnh viễn", "Lifetime")
                                 )
                                 ent?.status == EntitlementStatus.VIP -> Triple(
                                     if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
@@ -344,12 +365,12 @@ fun AdminUsersManagerCard(
                                 ent?.status == EntitlementStatus.TRIAL -> Triple(
                                     palette.primarySoftBg,
                                     palette.primarySoftText,
-                                    "Thử · ${ent.daysLeft}d"
+                                    "${tr("Thử", "Trial")} · ${ent.daysLeft}d"
                                 )
                                 else -> Triple(
                                     palette.emptyCellBg,
                                     palette.emptyCellText,
-                                    "Hết hạn"
+                                    tr("Hết hạn", "Expired")
                                 )
                             }
 
@@ -373,7 +394,7 @@ fun AdminUsersManagerCard(
                                 ) {
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                         Text(
-                                            text = if (isSelf) "${user.userName} (Bạn)" else user.userName,
+                                            text = if (isSelf) "${user.userName} (${tr("Bạn", "You")})" else user.userName,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
@@ -404,26 +425,31 @@ fun AdminUsersManagerCard(
                                             text = planLabel,
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            color = planFg
+                                            color = planFg,
+                                            maxLines = 1,
+                                            softWrap = false
                                         )
                                     }
                                 }
 
                                 val metaParts = buildList {
                                     if (isSelf) {
-                                        add("Toàn quyền quản trị · Miễn phí trọn đời")
+                                        add(tr("Toàn quyền quản trị · Miễn phí trọn đời", "Full admin · Free forever"))
                                     } else if (sub != null) {
-                                        add("Nguồn: ${sourceLabelVi(sub.source)}")
+                                        add("${tr("Nguồn", "Source")}: ${sourceLabel(sub.source, lang)}")
                                         if (ent?.isLifetime == true) {
-                                            add("Hạn: Trọn đời")
+                                            add(tr("Hạn: Trọn đời", "Expires: Never"))
                                         } else if (ent != null && ent.expiresAtMs > 0L) {
-                                            add("Hạn: ${formatAdminDateVi(ent.expiresAtMs)}")
+                                            add("${tr("Hạn", "Exp")}: ${formatAdminDateVi(ent.expiresAtMs)}")
                                         }
                                         if (!sub.lastPromoCode.isNullOrBlank()) {
-                                            add("Mã: ${sub.lastPromoCode}")
+                                            add("${tr("Mã", "Code")}: ${sub.lastPromoCode}")
+                                        }
+                                        if (!sub.trialEligible) {
+                                            add(tr("Không ưu đãi mới", "No trial"))
                                         }
                                     } else {
-                                        add("Chưa khởi tạo gói")
+                                        add(tr("Chưa khởi tạo gói", "No plan yet"))
                                     }
                                 }
                                 Text(
@@ -432,9 +458,17 @@ fun AdminUsersManagerCard(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
 
-                                if (isLocked && !sub?.lockReason.isNullOrBlank()) {
+                                if (isLocked && sub != null) {
+                                    val unlockHint = if (!sub.isPermanentLock && sub.lockedUntilMs > System.currentTimeMillis()) {
+                                        " (${tr("Mở lúc", "Until")} ${formatAdminDateVi(sub.lockedUntilMs)})"
+                                    } else ""
+                                    val lockLine = if (!sub.lockReason.isNullOrBlank()) {
+                                        "${tr("Lý do khóa", "Lock reason")}: ${sub.lockReason}$unlockHint"
+                                    } else {
+                                        "$lockBadgeText$unlockHint"
+                                    }
                                     Text(
-                                        text = "Lý do khóa: ${sub!!.lockReason}",
+                                        text = lockLine,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C)
@@ -455,7 +489,7 @@ fun AdminUsersManagerCard(
                                         onGrantVip(user.uid, sub, 90)
                                     }
                                     MiniActionChip(
-                                        "Vĩnh viễn",
+                                        tr("Vĩnh viễn", "Lifetime"),
                                         if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
                                         if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
                                         !isBusy
@@ -464,7 +498,7 @@ fun AdminUsersManagerCard(
                                     }
                                     if (!isSelf) {
                                         MiniActionChip(
-                                            "Hạ Free",
+                                            tr("Hạ Free", "Set Free"),
                                             palette.emptyCellBg,
                                             palette.emptyCellText,
                                             !isBusy
@@ -473,7 +507,7 @@ fun AdminUsersManagerCard(
                                         }
                                         if (isLocked) {
                                             MiniActionChip(
-                                                "Mở khóa",
+                                                tr("Mở khóa", "Unlock"),
                                                 if (themeMode.isDark) Color(0xFF143524) else Color(0xFFDCFCE7),
                                                 if (themeMode.isDark) Color(0xFF86EFAC) else Color(0xFF166534),
                                                 !isBusy
@@ -482,7 +516,7 @@ fun AdminUsersManagerCard(
                                             }
                                         } else {
                                             MiniActionChip(
-                                                "Khóa",
+                                                tr("Khóa", "Lock"),
                                                 if (themeMode.isDark) Color(0xFF3B1D20) else Color(0xFFFEE2E2),
                                                 if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFF991B1B),
                                                 !isBusy

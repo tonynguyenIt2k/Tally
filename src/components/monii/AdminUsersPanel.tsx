@@ -9,7 +9,8 @@ import {
   Users,
 } from 'lucide-react';
 import type { AdminManagedUser, SubscriptionInfo } from '../../types/monii';
-import { evaluateEntitlement } from '../../lib/subscriptionService';
+import { evaluateEntitlement, isSubscriptionCurrentlyLocked } from '../../lib/subscriptionService';
+import { useI18n } from '../../lib/i18n';
 
 type UserFilter = 'ALL' | 'VIP' | 'TRIAL' | 'EXPIRED' | 'LOCKED';
 
@@ -65,6 +66,7 @@ export function AdminUsersPanel({
   onGrantUserLifetime,
   onRevokeUserVip,
 }: AdminUsersPanelProps) {
+  const { tr } = useI18n();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<UserFilter>('ALL');
   const [busyUid, setBusyUid] = useState<string | null>(null);
@@ -82,7 +84,7 @@ export function AdminUsersPanel({
         vip += 1;
         continue;
       }
-      if (u.subscription?.isLocked) {
+      if (isSubscriptionCurrentlyLocked(u.subscription, nowMs)) {
         locked += 1;
         continue;
       }
@@ -97,7 +99,7 @@ export function AdminUsersPanel({
     const q = search.trim().toLowerCase();
     const nowMs = Date.now();
     return users.filter((u) => {
-      const isLocked = Boolean(u.subscription?.isLocked);
+      const isLocked = isSubscriptionCurrentlyLocked(u.subscription, nowMs);
       const ent = evaluateEntitlement(u.subscription, nowMs);
       if (filter === 'LOCKED' && !isLocked) return false;
       if (filter === 'VIP' && (isLocked || ent.status !== 'VIP')) return false;
@@ -134,7 +136,7 @@ export function AdminUsersPanel({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#1F3128] dark:text-[#E7F2EB]">
           <Users className="w-4 h-4 text-[#2E5D40] dark:text-[#8ED19C]" />
-          <span>Danh sách người dùng ({users.length})</span>
+          <span>{tr('Danh sách người dùng', 'Users')} ({users.length})</span>
         </div>
         <button
           type="button"
@@ -143,17 +145,17 @@ export function AdminUsersPanel({
           className="px-2.5 py-1 rounded-xl bg-[#EEF4EF] dark:bg-[#222F29] text-[10.5px] font-bold text-[#2E4C3B] dark:text-[#B9E2C4] flex items-center gap-1 cursor-pointer disabled:opacity-60"
         >
           <RefreshCw className={`w-3 h-3 ${loading ? 'animate-spin' : ''}`} />
-          <span>Tải lại</span>
+          <span>{tr('Tải lại', 'Refresh')}</span>
         </button>
       </div>
 
       {/* Summary Metrics */}
       <div className="grid grid-cols-4 gap-1.5">
         {[
-          { label: 'Tổng', value: stats.total, tone: 'bg-[#F5F8F5] dark:bg-[#222F29] text-[#1F3128] dark:text-[#E7F2EB]' },
+          { label: tr('Tổng', 'Total'), value: stats.total, tone: 'bg-[#F5F8F5] dark:bg-[#222F29] text-[#1F3128] dark:text-[#E7F2EB]' },
           { label: 'VIP', value: stats.vip, tone: 'bg-[#FBF2DA] dark:bg-[#3A301A] text-[#8E6212] dark:text-[#F6D16C]' },
-          { label: 'Dùng thử', value: stats.trial, tone: 'bg-[#E7F1E8] dark:bg-[#243B2E] text-[#28543A] dark:text-[#A8DFBA]' },
-          { label: 'Đã khóa', value: stats.locked, tone: 'bg-[#FEE2E2] dark:bg-[#3B2124] text-[#991B1B] dark:text-[#FCA5A5]' },
+          { label: tr('Dùng thử', 'Trial'), value: stats.trial, tone: 'bg-[#E7F1E8] dark:bg-[#243B2E] text-[#28543A] dark:text-[#A8DFBA]' },
+          { label: tr('Đã khóa', 'Locked'), value: stats.locked, tone: 'bg-[#FEE2E2] dark:bg-[#3B2124] text-[#991B1B] dark:text-[#FCA5A5]' },
         ].map((item) => (
           <div key={item.label} className={`rounded-xl px-2 py-2 text-center ${item.tone}`}>
             <p className="text-[15px] font-extrabold tabular-nums leading-tight">{item.value}</p>
@@ -169,7 +171,7 @@ export function AdminUsersPanel({
           type="text"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Tìm theo tên, email hoặc UID..."
+          placeholder={tr('Tìm theo tên, email hoặc UID...', 'Search by name, email or UID...')}
           className="w-full pl-8 pr-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12px] text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
         />
       </div>
@@ -178,11 +180,11 @@ export function AdminUsersPanel({
       <div className="flex gap-1.5 flex-wrap">
         {(
           [
-            { id: 'ALL', label: 'Tất cả' },
+            { id: 'ALL', label: tr('Tất cả', 'All') },
             { id: 'VIP', label: 'VIP' },
-            { id: 'TRIAL', label: 'Dùng thử' },
-            { id: 'EXPIRED', label: 'Hết hạn' },
-            { id: 'LOCKED', label: 'Đã khóa' },
+            { id: 'TRIAL', label: tr('Dùng thử', 'Trial') },
+            { id: 'EXPIRED', label: tr('Hết hạn', 'Expired') },
+            { id: 'LOCKED', label: tr('Đã khóa', 'Locked') },
           ] as Array<{ id: UserFilter; label: string }>
         ).map((chip) => (
           <button
@@ -221,23 +223,23 @@ export function AdminUsersPanel({
         <div className="space-y-2.5 max-h-[380px] overflow-y-auto pr-0.5">
           {filteredUsers.map((user) => {
             const sub = user.subscription;
-            const isLocked = Boolean(sub?.isLocked);
+            const isLocked = isSubscriptionCurrentlyLocked(sub);
             const isSelf = user.uid === currentAdminUid;
             const ent = evaluateEntitlement(sub);
             const busy = busyUid === user.uid;
             const showLockForm = lockingUid === user.uid;
 
             const planBadge = isSelf
-              ? { text: 'Quản lý', cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
+              ? { text: tr('Quản lý', 'Admin'), cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
               : !sub
-              ? { text: 'Chưa có gói', cls: 'bg-[#EEF2F0] text-[#5B6862] dark:bg-[#26312C] dark:text-[#9BB0A5]' }
+              ? { text: tr('Chưa có gói', 'No plan'), cls: 'bg-[#EEF2F0] text-[#5B6862] dark:bg-[#26312C] dark:text-[#9BB0A5]' }
               : ent.isLifetime
-              ? { text: 'Vĩnh viễn', cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
+              ? { text: tr('Vĩnh viễn', 'Lifetime'), cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
               : ent.status === 'VIP'
               ? { text: `VIP · ${ent.daysLeft}d`, cls: 'bg-[#FBF2DA] text-[#8E6212] dark:bg-[#3A301A] dark:text-[#F6D16C]' }
               : ent.status === 'TRIAL'
-              ? { text: `Thử · ${ent.daysLeft}d`, cls: 'bg-[#E7F1E8] text-[#28543A] dark:bg-[#243B2E] dark:text-[#A8DFBA]' }
-              : { text: 'Hết hạn', cls: 'bg-[#EEF2F0] text-[#5B6862] dark:bg-[#26312C] dark:text-[#9BB0A5]' };
+              ? { text: tr(`Thử · ${ent.daysLeft}d`, `Trial · ${ent.daysLeft}d`), cls: 'bg-[#E7F1E8] text-[#28543A] dark:bg-[#243B2E] dark:text-[#A8DFBA]' }
+              : { text: tr('Hết hạn', 'Expired'), cls: 'bg-[#EEF2F0] text-[#5B6862] dark:bg-[#26312C] dark:text-[#9BB0A5]' };
 
             return (
               <div
@@ -256,12 +258,21 @@ export function AdminUsersPanel({
                       </span>
                       {isSelf && (
                         <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#DCE9DC] text-[#21422F]">
-                          Bạn
+                          {tr('Bạn', 'You')}
                         </span>
                       )}
                       {isLocked && (
                         <span className="text-[9.5px] font-bold px-1.5 py-0.5 rounded-full bg-[#FEE2E2] text-[#991B1B]">
-                          Đã khóa
+                          {sub?.isPermanentLock
+                            ? tr('Khóa vĩnh viễn', 'Perm locked')
+                            : sub?.lockedUntilMs && sub.lockedUntilMs > Date.now()
+                            ? tr('Khóa 3 ngày', '3-day lock')
+                            : tr('Đã khóa', 'Locked')}
+                        </span>
+                      )}
+                      {sub?.trialEligible === false && (
+                        <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E]">
+                          {tr('Không ưu đãi mới', 'No trial')}
                         </span>
                       )}
                     </div>
@@ -380,28 +391,28 @@ export function AdminUsersPanel({
                     type="button"
                     disabled={busy}
                     onClick={() =>
-                      void runAction(user.uid, `Đã cấp VIP Vĩnh viễn cho ${user.userName}.`, () =>
+                      void runAction(user.uid, tr(`Đã cấp VIP Vĩnh viễn cho ${user.userName}.`, `Granted lifetime VIP to ${user.userName}.`), () =>
                         onGrantUserLifetime(user.uid, sub)
                       )
                     }
                     className="px-2 py-1 rounded-lg bg-[#FBF2DA] dark:bg-[#3A301A] text-[10px] font-bold text-[#8E6212] dark:text-[#F6D16C] flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <Crown className="w-3 h-3" />
-                    <span>Vĩnh viễn</span>
+                    <span>{tr('Vĩnh viễn', 'Lifetime')}</span>
                   </button>
                   {!isSelf && sub && (ent.status === 'VIP' || ent.status === 'TRIAL') && (
                     <button
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        void runAction(user.uid, `Đã hạ ${user.userName} về gói Miễn phí.`, () =>
+                        void runAction(user.uid, tr(`Đã hạ ${user.userName} về gói Miễn phí.`, `Downgraded ${user.userName} to Free.`), () =>
                           onRevokeUserVip(user.uid, sub)
                         )
                       }
                       className="px-2 py-1 rounded-lg bg-white dark:bg-[#1A2420] text-[10px] font-bold text-[#5B6862] dark:text-[#9BB0A5] flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <UserX className="w-3 h-3" />
-                      <span>Hạ Free</span>
+                      <span>{tr('Hạ Free', 'Set Free')}</span>
                     </button>
                   )}
 
@@ -410,20 +421,20 @@ export function AdminUsersPanel({
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        void runAction(user.uid, `Đã mở khóa tài khoản ${user.userName}.`, () =>
+                        void runAction(user.uid, tr(`Đã mở khóa tài khoản ${user.userName}.`, `Unlocked ${user.userName}.`), () =>
                           onSetUserLock(user.uid, sub, false)
                         )
                       }
                       className="ml-auto px-2.5 py-1 rounded-lg bg-[#2E4C3B] text-white text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                     >
                       <Unlock className="w-3 h-3" />
-                      <span>Mở khóa</span>
+                      <span>{tr('Mở khóa', 'Unlock')}</span>
                     </button>
                   ) : (
                     <button
                       type="button"
                       disabled={busy || isSelf}
-                      title={isSelf ? 'Không thể tự khóa tài khoản quản lý của bạn' : 'Khóa tài khoản'}
+                      title={isSelf ? tr('Không thể tự khóa tài khoản quản lý của bạn', 'Cannot lock your own admin account') : tr('Khóa tài khoản', 'Lock account')}
                       onClick={() => {
                         setLockingUid(user.uid);
                         setLockReasonInput('');
@@ -431,7 +442,7 @@ export function AdminUsersPanel({
                       className="ml-auto px-2.5 py-1 rounded-lg bg-[#FEE2E2] dark:bg-[#3B2124] text-[#991B1B] dark:text-[#FCA5A5] text-[10px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-40"
                     >
                       <Lock className="w-3 h-3" />
-                      <span>Khóa</span>
+                      <span>{tr('Khóa', 'Lock')}</span>
                     </button>
                   )}
                 </div>

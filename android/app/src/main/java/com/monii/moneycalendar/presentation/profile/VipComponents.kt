@@ -39,7 +39,9 @@ import com.monii.moneycalendar.domain.model.SubscriptionTier
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.presentation.theme.currentMoniiPalette
+import com.monii.moneycalendar.util.LocalAppLanguage
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.URL
@@ -101,14 +103,17 @@ fun SponsoredAdBannerCard(
     ) {
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = "QUẢNG CÁO",
+                text = tr("QUẢNG CÁO", "SPONSORED"),
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = 0.8.sp,
                 color = labelColor
             )
             Text(
-                text = "VIP 89k/tháng · 299k vĩnh viễn — tắt quảng cáo & tự ghi chuyển khoản.",
+                text = tr(
+                    "VIP 89k/tháng · 299k vĩnh viễn — tắt quảng cáo & tự ghi chuyển khoản.",
+                    "VIP 89k/mo · 299k lifetime — remove ads & auto-log bank transfers."
+                ),
                 fontSize = 11.5.sp,
                 lineHeight = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -124,7 +129,7 @@ fun SponsoredAdBannerCard(
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = "Nâng cấp",
+                text = tr("Nâng cấp", "Upgrade"),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = Color.White,
@@ -210,12 +215,12 @@ fun VipAndPromoCard(
         isAdmin -> Triple(
             if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
             if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
-            "Quản lý · Trọn đời"
+            tr("Quản lý · Trọn đời", "Admin · Lifetime")
         )
         entitlement.isLifetime -> Triple(
             if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
             if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFF8E6212),
-            "VIP · Vĩnh viễn"
+            tr("VIP · Vĩnh viễn", "VIP · Lifetime")
         )
         entitlement.status == EntitlementStatus.VIP -> Triple(
             if (themeMode.isDark) Color(0xFF3A301A) else Color(0xFFFBF2DA),
@@ -225,21 +230,22 @@ fun VipAndPromoCard(
         entitlement.status == EntitlementStatus.TRIAL -> Triple(
             palette.primarySoftBg,
             palette.primarySoftText,
-            "Thử · ${entitlement.daysLeft}d"
+            "${tr("Thử", "Trial")} · ${entitlement.daysLeft}d"
         )
         else -> Triple(
             palette.emptyCellBg,
             palette.emptyCellText,
-            "Miễn phí"
+            tr("Miễn phí", "Free")
         )
     }
 
     val subtitleText = when {
-        isAdmin -> "Toàn quyền miễn phí vĩnh viễn · Không cần gia hạn"
-        entitlement.isLifetime -> "Đã kích hoạt trọn đời · Không cần gia hạn"
-        entitlement.status == EntitlementStatus.VIP -> "Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}"
-        entitlement.status == EntitlementStatus.TRIAL -> "Dùng thử free 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}"
-        else -> "Hết hạn dùng thử — chọn gói hoặc nhập mã"
+        isAdmin -> tr("Toàn quyền miễn phí vĩnh viễn · Không cần gia hạn", "Full free lifetime admin access · No renewal needed")
+        entitlement.isLifetime -> tr("Đã kích hoạt trọn đời · Không cần gia hạn", "Lifetime active · No renewal needed")
+        entitlement.status == EntitlementStatus.VIP -> tr("Hiệu lực đến ${formatExpiryVi(entitlement.expiresAtMs)}", "Active until ${formatExpiryVi(entitlement.expiresAtMs)}")
+        entitlement.status == EntitlementStatus.TRIAL -> tr("Dùng thử free 3 ngày đến ${formatExpiryVi(entitlement.expiresAtMs)}", "3-day free trial until ${formatExpiryVi(entitlement.expiresAtMs)}")
+        !subscription.trialEligible -> tr("Thiết bị đã dùng ưu đãi người mới — chọn gói hoặc nhập mã", "Device trial already used — pick a plan or promo code")
+        else -> tr("Hết hạn dùng thử — chọn gói hoặc nhập mã", "Trial expired — pick a plan or enter a code")
     }
 
     Surface(
@@ -271,7 +277,7 @@ fun VipAndPromoCard(
                 }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     Text(
-                        text = if (isAdmin) "Tài khoản Quản lý" else "Tally VIP",
+                        text = if (isAdmin) tr("Tài khoản Quản lý", "Admin Account") else "Tally VIP",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
@@ -302,11 +308,11 @@ fun VipAndPromoCard(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                VipBenefitRow("Không quảng cáo trên toàn ứng dụng", palette.primarySoftText)
-                VipBenefitRow("Tự động ghi chuyển khoản ngân hàng & ví điện tử", palette.primarySoftText)
-                VipBenefitRow("Tự học người nhận & vị trí chi tiêu thông minh", palette.primarySoftText)
+                VipBenefitRow(tr("Không quảng cáo trên toàn ứng dụng", "Ad-free across the entire app"), palette.primarySoftText)
+                VipBenefitRow(tr("Tự động ghi chuyển khoản ngân hàng & ví điện tử", "Auto-log bank & e-wallet transfers"), palette.primarySoftText)
+                VipBenefitRow(tr("Tự học người nhận & vị trí chi tiêu thông minh", "Smart merchant & location learning"), palette.primarySoftText)
                 VipBenefitRow(
-                    "Tài khoản mới được dùng thử miễn phí 3 ngày",
+                    tr("Mỗi thiết bị được 1 tài khoản dùng thử free 3 ngày", "1 free 3-day new-user trial per device"),
                     if (themeMode.isDark) Color(0xFFF6D16C) else Color(0xFFA2741E)
                 )
             }
@@ -315,7 +321,7 @@ fun VipAndPromoCard(
             if (!isAdmin && !entitlement.isLifetime) {
                 HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.7f))
                 Text(
-                    text = "Đăng ký & Chuyển khoản VietQR",
+                    text = tr("Đăng ký & Chuyển khoản VietQR", "Subscribe via VietQR"),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -325,18 +331,18 @@ fun VipAndPromoCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     VipPlanOptionCard(
-                        title = "1 tháng",
+                        title = tr("1 tháng", "1 month"),
                         price = formatVnd(VipConstants.VIP_MONTHLY_PRICE_VND),
-                        sub = "30 ngày VIP",
+                        sub = tr("30 ngày VIP", "30 days VIP"),
                         selected = selectedPlan == SubscriptionTier.VIP_MONTHLY,
                         themeMode = themeMode,
                         modifier = Modifier.weight(1f),
                         onClick = { selectedPlan = SubscriptionTier.VIP_MONTHLY }
                     )
                     VipPlanOptionCard(
-                        title = "Vĩnh viễn",
+                        title = tr("Vĩnh viễn", "Lifetime"),
                         price = formatVnd(VipConstants.VIP_LIFETIME_PRICE_VND),
-                        sub = "Trọn đời · Tiết kiệm",
+                        sub = tr("Trọn đời · Tiết kiệm", "Forever · Best value"),
                         selected = selectedPlan == SubscriptionTier.VIP_LIFETIME,
                         themeMode = themeMode,
                         modifier = Modifier.weight(1f),
@@ -553,7 +559,10 @@ fun VipAndPromoCard(
                         .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
                     Text(
-                        text = "Tài khoản quản trị được mở sẵn toàn bộ tính năng VIP không quảng cáo & tự ghi chuyển khoản — không cần gia hạn hay nhập mã kích hoạt.",
+                        text = tr(
+                            "Tài khoản quản trị được mở sẵn toàn bộ tính năng VIP không quảng cáo & tự ghi chuyển khoản — không cần gia hạn hay nhập mã kích hoạt.",
+                            "Admin account has all VIP features unlocked permanently — no renewal or promo code needed."
+                        ),
                         fontSize = 11.sp,
                         lineHeight = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -571,7 +580,7 @@ fun VipAndPromoCard(
                     OutlinedTextField(
                         value = promoInput,
                         onValueChange = { promoInput = it.uppercase().take(32) },
-                        label = { Text("Mã khuyến mại VIP") },
+                        label = { Text(tr("Mã khuyến mại VIP", "VIP promo code")) },
                         placeholder = { Text("TALLY-XXXXXX") },
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                         singleLine = true,
@@ -589,7 +598,7 @@ fun VipAndPromoCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.QrCodeScanner,
-                            contentDescription = "Quét QR mã quà tặng",
+                            contentDescription = tr("Quét QR mã quà tặng", "Scan gift QR"),
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -607,13 +616,13 @@ fun VipAndPromoCard(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         modifier = Modifier.height(52.dp)
                     ) {
-                        Text(if (isBusy) "..." else "Áp dụng", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (isBusy) "..." else tr("Áp dụng", "Apply"), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
                 if (!isCloudVerified) {
                     Text(
-                        text = "Đăng nhập & xác minh email để chuyển khoản hoặc nhập mã VIP.",
+                        text = tr("Đăng nhập & xác minh email để chuyển khoản hoặc nhập mã VIP.", "Sign in & verify email to subscribe or redeem a code."),
                         fontSize = 10.5.sp,
                         color = if (themeMode.isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
                     )
@@ -901,98 +910,168 @@ fun AdminPromoManagerCard(
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     promoCodes.forEach { item ->
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(palette.subtleBg)
+                                .border(1.dp, palette.cardBorder.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = item.code,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (item.active) Color(0xFFDCFCE7) else Color(0xFFFEE2E2))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = item.code,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (item.active) "Bật" else "Khóa",
-                                        fontSize = 9.5.sp,
+                                        text = if (item.active) tr("Bật", "Active") else tr("Khóa", "Off"),
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (item.active) Color(0xFF166534) else Color(0xFF991B1B),
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(if (item.active) Color(0xFFDCFCE7) else Color(0xFFFEE2E2))
-                                            .padding(horizontal = 6.dp, vertical = 1.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "+${item.durationDays}d · ${item.usedCount}/${item.maxUses} · Hạn ${formatExpiryVi(item.expiresAtMs)}",
-                                    fontSize = 10.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                if (!item.note.isNullOrBlank()) {
-                                    Text(
-                                        text = item.note,
-                                        fontSize = 10.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        softWrap = false
                                     )
                                 }
                             }
+                            Text(
+                                text = "+${item.durationDays}d · Dùng ${item.usedCount}/${item.maxUses} · Hạn ${formatExpiryVi(item.expiresAtMs)}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (!item.note.isNullOrBlank()) {
+                                Text(
+                                    text = item.note,
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            HorizontalDivider(color = palette.cardBorder.copy(alpha = 0.5f))
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                IconButton(
-                                    onClick = { qrDisplayPromo = item },
-                                    modifier = Modifier.size(32.dp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.QrCode2,
-                                        contentDescription = "Hiện mã QR quà tặng",
-                                        tint = palette.primarySoftText,
-                                        modifier = Modifier.size(17.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(palette.primarySoftBg)
+                                            .clickable { qrDisplayPromo = item }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.QrCode2,
+                                                contentDescription = "Hiện mã QR quà tặng",
+                                                tint = palette.primarySoftText,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "QR",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = palette.primarySoftText,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cb?.setPrimaryClip(ClipData.newPlainText("Tally VIP Code", item.code))
+                                                copiedCode = item.code
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (copiedCode == item.code) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                                contentDescription = "Sao chép mã",
+                                                tint = if (copiedCode == item.code) Color(0xFF16A34A) else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (copiedCode == item.code) "Đã chép" else "Chép",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
-                                IconButton(
-                                    onClick = {
-                                        val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        cb?.setPrimaryClip(ClipData.newPlainText("Tally VIP Code", item.code))
-                                        copiedCode = item.code
-                                    },
-                                    modifier = Modifier.size(32.dp)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(
-                                        imageVector = if (copiedCode == item.code) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                                        contentDescription = "Sao chép mã",
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                                TextButton(
-                                    onClick = { onToggleActive(item.code, !item.active) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
-                                ) {
-                                    Text(if (item.active) "Khóa" else "Mở", fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                                }
-                                IconButton(
-                                    onClick = { onDeleteCode(item.code) },
-                                    modifier = Modifier.size(32.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Xóa mã",
-                                        tint = Color(0xFFB91C1C),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .border(1.dp, palette.cardBorder, RoundedCornerShape(10.dp))
+                                            .clickable { onToggleActive(item.code, !item.active) }
+                                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(
+                                            text = if (item.active) "Khóa" else "Mở",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(if (themeMode.isDark) Color(0xFF3B1D20) else Color(0xFFFEE2E2))
+                                            .clickable { onDeleteCode(item.code) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Xóa mã",
+                                            tint = if (themeMode.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -39,10 +39,10 @@ import type {
 import {
   DEFAULT_SETTINGS,
   INITIAL_STORE,
-  formatMonthLabel,
   monthKey,
   toDateKey,
 } from '../../data/seedData';
+import { useI18n } from '../../lib/i18n';
 import { auth } from '../../lib/firebase';
 import {
   ensureUserProfile,
@@ -71,6 +71,7 @@ import {
   evaluateEntitlement,
   fetchBillingConfig,
   getGuestTrialSubscription,
+  isSubscriptionCurrentlyLocked,
   listAdminManagedUsers,
   listAdminPromoCodes,
   listAllPaymentOrders,
@@ -124,6 +125,7 @@ function getProviderType(user: FirebaseUser): 'google' | 'password' {
 }
 
 export function MoniiApp() {
+  const { tr, formatMonth, lang } = useI18n();
   const [store, setStore] = useState<MoniiStoreState>(() => loadStore());
   const [year, setYear] = useState(2026);
   const [monthIndex, setMonthIndex] = useState(11); // December (0-indexed)
@@ -251,12 +253,12 @@ export function MoniiApp() {
           setAdminOrders([]);
         }
       } catch {
-        showToast('Không thể đồng bộ dữ liệu Firestore. Vui lòng thử lại.');
+        showToast(tr('Không thể đồng bộ dữ liệu Firestore. Vui lòng thử lại.', 'Could not sync Firestore data. Please try again.'));
       } finally {
         setCloudLoading(false);
       }
     },
-    [showToast]
+    [showToast, tr]
   );
 
   // Listen to Firebase Auth state changes
@@ -348,9 +350,9 @@ export function MoniiApp() {
     setVerifyBusy('RESEND');
     try {
       await sendEmailVerification(fbUser);
-      showToast('Đã gửi lại email xác nhận. Vui lòng kiểm tra hộp thư.');
+      showToast(tr('Đã gửi lại email xác nhận. Vui lòng kiểm tra hộp thư.', 'Verification email resent. Please check your inbox.'));
     } catch {
-      showToast('Chưa thể gửi lại email xác nhận. Hãy đợi ít phút rồi thử lại.');
+      showToast(tr('Chưa thể gửi lại email xác nhận. Hãy đợi ít phút rồi thử lại.', 'Could not resend verification email. Please try again shortly.'));
     } finally {
       setVerifyBusy(null);
     }
@@ -367,12 +369,12 @@ export function MoniiApp() {
       if (nowVerified && auth.currentUser) {
         loadedUidRef.current = auth.currentUser.uid;
         await hydrateFromFirestore(auth.currentUser);
-        showToast('Email đã xác nhận! Đồng bộ Firestore đã bật.');
+        showToast(tr('Email đã xác nhận! Đồng bộ Firestore đã bật.', 'Email verified! Cloud Firestore sync enabled.'));
       } else {
-        showToast('Email chưa được xác nhận. Hãy bấm vào liên kết trong hộp thư.');
+        showToast(tr('Email chưa được xác nhận. Hãy bấm vào liên kết trong hộp thư.', 'Email not verified yet. Please click the link in your inbox.'));
       }
     } catch {
-      showToast('Không thể kiểm tra trạng thái xác minh lúc này.');
+      showToast(tr('Không thể kiểm tra trạng thái xác minh lúc này.', 'Could not check verification status right now.'));
     } finally {
       setVerifyBusy(null);
     }
@@ -616,10 +618,10 @@ export function MoniiApp() {
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'CALENDAR', label: 'Lịch', icon: Calendar },
-    { id: 'BILLS', label: 'Hóa đơn', icon: FileText },
-    { id: 'STATS', label: 'Thống kê', icon: PieChart },
-    { id: 'PROFILE', label: 'Cá nhân', icon: User },
+    { id: 'CALENDAR', label: tr('Lịch', 'Calendar'), icon: Calendar },
+    { id: 'BILLS', label: tr('Hóa đơn', 'Bills'), icon: FileText },
+    { id: 'STATS', label: tr('Thống kê', 'Stats'), icon: PieChart },
+    { id: 'PROFILE', label: tr('Cá nhân', 'Profile'), icon: User },
   ];
 
   const isDark = store.settings.darkMode;
@@ -661,7 +663,7 @@ export function MoniiApp() {
               pendingPrefsRef.current = prefs;
             }}
           />
-        ) : fbUser && subscription?.isLocked ? (
+        ) : fbUser && !isAdmin && isSubscriptionCurrentlyLocked(subscription) ? (
           <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-[#F7FAF7] dark:bg-[#111815]">
             <div className="w-full max-w-[320px] rounded-[28px] bg-white dark:bg-[#1A2420] border border-[#F0C8C8] dark:border-[#5C3135] p-6 space-y-4 shadow-sm">
               <div className="w-14 h-14 mx-auto rounded-2xl bg-[#FEE2E2] dark:bg-[#3B2124] text-[#991B1B] dark:text-[#FCA5A5] flex items-center justify-center">
@@ -669,13 +671,30 @@ export function MoniiApp() {
               </div>
               <div className="space-y-1.5">
                 <h2 className="text-[17px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB]">
-                  Tài khoản đã bị tạm khóa
+                  {subscription?.isPermanentLock
+                    ? tr('Tài khoản đã bị khóa vĩnh viễn', 'Account permanently locked')
+                    : tr('Tài khoản đã bị tạm khóa', 'Account temporarily locked')}
                 </h2>
                 <p className="text-[12px] text-[#5A6D63] dark:text-[#9CB2A5] leading-relaxed">
-                  {subscription.lockReason
-                    ? `Lý do: ${subscription.lockReason}`
-                    : 'Tài khoản của bạn hiện đang tạm ngưng bởi quản lý. Vui lòng liên hệ để được mở lại.'}
+                  {subscription?.lockReason
+                    ? subscription.lockReason
+                    : tr(
+                        'Tài khoản của bạn hiện đang tạm ngưng bởi quản lý. Vui lòng liên hệ để được mở lại.',
+                        'Your account is currently suspended by the administrator. Please contact support.'
+                      )}
                 </p>
+                {!subscription?.isPermanentLock && subscription?.lockedUntilMs && subscription.lockedUntilMs > Date.now() && (
+                  <p className="text-[11px] font-bold text-[#991B1B] dark:text-[#FCA5A5] tabular-nums">
+                    {tr('Tự mở lại lúc:', 'Unlocks at:')}{' '}
+                    {new Date(subscription.lockedUntilMs).toLocaleString(lang === 'en' ? 'en-US' : 'vi-VN', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      year: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </p>
+                )}
               </div>
               <div className="space-y-2 pt-1">
                 <button
@@ -687,7 +706,7 @@ export function MoniiApp() {
                     try {
                       const fresh = await ensureSubscription(fbUser);
                       setSubscription(fresh);
-                      if (!fresh.isLocked) {
+                      if (!isSubscriptionCurrentlyLocked(fresh)) {
                         await hydrateFromFirestore(fbUser);
                       }
                     } finally {
@@ -697,7 +716,7 @@ export function MoniiApp() {
                   className="w-full py-2.5 rounded-xl bg-[#2E4C3B] text-white text-[12.5px] font-bold flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-4 h-4 ${checkingLock ? 'animate-spin' : ''}`} />
-                  <span>{checkingLock ? 'Đang kiểm tra...' : 'Kiểm tra lại trạng thái'}</span>
+                  <span>{checkingLock ? tr('Đang kiểm tra...', 'Checking...') : tr('Kiểm tra lại trạng thái', 'Recheck status')}</span>
                 </button>
                 <button
                   type="button"
@@ -705,7 +724,7 @@ export function MoniiApp() {
                   className="w-full py-2.5 rounded-xl border border-[#DCE5DC] dark:border-[#2E3F36] text-[#4C5F55] dark:text-[#B4C8BC] text-[12.5px] font-semibold flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
-                  <span>Đăng xuất</span>
+                  <span>{tr('Đăng xuất', 'Sign out')}</span>
                 </button>
               </div>
             </div>
@@ -730,18 +749,18 @@ export function MoniiApp() {
                   <button
                     type="button"
                     onClick={() => shiftMonth(-1)}
-                    aria-label="Tháng trước"
+                    aria-label={tr('Tháng trước', 'Previous month')}
                     className="w-6.5 h-6.5 rounded-full bg-[#DFEBDD] dark:bg-[#2B4235] text-[#2B4A38] dark:text-[#B9E2C4] flex items-center justify-center hover:brightness-95 transition cursor-pointer"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                   </button>
                   <span className="px-1.5 text-[12px] font-bold text-[#243B2E] dark:text-[#E5F2EA] tabular-nums whitespace-nowrap">
-                    {formatMonthLabel(year, monthIndex)}
+                    {formatMonth(year, monthIndex)}
                   </span>
                   <button
                     type="button"
                     onClick={() => shiftMonth(1)}
-                    aria-label="Tháng sau"
+                    aria-label={tr('Tháng sau', 'Next month')}
                     className="w-6.5 h-6.5 rounded-full bg-[#DFEBDD] dark:bg-[#2B4235] text-[#2B4A38] dark:text-[#B9E2C4] flex items-center justify-center hover:brightness-95 transition cursor-pointer"
                   >
                     <ChevronRight className="w-3.5 h-3.5" />
@@ -755,7 +774,7 @@ export function MoniiApp() {
               <div className="mx-4 mb-2 rounded-2xl bg-[#FFF6DF] dark:bg-[#332A17] border border-[#F2D58C] dark:border-[#5D4B22] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#6E4F0E] dark:text-[#F6DC92] shrink-0">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <MailCheck className="w-4 h-4 shrink-0" />
-                  <span className="font-semibold truncate">Xác nhận email để đồng bộ đám mây</span>
+                  <span className="font-semibold truncate">{tr('Xác nhận email để đồng bộ đám mây', 'Verify email for cloud sync')}</span>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
@@ -764,7 +783,7 @@ export function MoniiApp() {
                     onClick={() => void handleResendVerification()}
                     className="px-2 py-1 rounded-lg bg-white/80 dark:bg-black/25 font-bold hover:brightness-95 cursor-pointer disabled:opacity-60"
                   >
-                    {verifyBusy === 'RESEND' ? '...' : 'Gửi lại'}
+                    {verifyBusy === 'RESEND' ? '...' : tr('Gửi lại', 'Resend')}
                   </button>
                   <button
                     type="button"
@@ -772,7 +791,7 @@ export function MoniiApp() {
                     onClick={() => void handleCheckVerified()}
                     className="px-2 py-1 rounded-lg bg-[#2E4C3B] text-white font-bold hover:brightness-110 cursor-pointer disabled:opacity-60"
                   >
-                    {verifyBusy === 'CHECK' ? '...' : 'Đã xác nhận'}
+                    {verifyBusy === 'CHECK' ? '...' : tr('Đã xác nhận', 'Verified')}
                   </button>
                 </div>
               </div>
@@ -790,7 +809,7 @@ export function MoniiApp() {
               {cloudLoading ? (
                 <div className="flex flex-col items-center justify-center py-20 gap-2.5 text-[#587063] dark:text-[#9AB3A4]">
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span className="text-[12px] font-semibold">Đang tải dữ liệu từ Firestore...</span>
+                  <span className="text-[12px] font-semibold">{tr('Đang tải dữ liệu từ Firestore...', 'Loading data from cloud...')}</span>
                 </div>
               ) : (
                 <>
@@ -799,7 +818,10 @@ export function MoniiApp() {
                       <div className="min-w-0 flex items-center gap-2">
                         <Cloud className="w-4 h-4 text-[#2E5D40] dark:text-[#8ED19C] shrink-0" />
                         <p className="text-[11px] font-semibold text-[#234231] dark:text-[#D5ECDD] leading-snug">
-                          Tài khoản mới chưa có giao dịch. Nhập nhanh dữ liệu mẫu tháng 12/2026?
+                          {tr(
+                            'Tài khoản mới chưa có giao dịch. Nhập nhanh dữ liệu mẫu tháng 12/2026?',
+                            'No transactions yet. Load sample data for Dec 2026?'
+                          )}
                         </p>
                       </div>
                       <button
@@ -808,7 +830,7 @@ export function MoniiApp() {
                         onClick={() => void handleResetSeed()}
                         className="px-2.5 py-1.5 rounded-xl bg-[#2E4C3B] text-white text-[11px] font-bold shrink-0 cursor-pointer disabled:opacity-60"
                       >
-                        {importingEmpty ? '...' : 'Nhập mẫu'}
+                        {importingEmpty ? '...' : tr('Nhập mẫu', 'Load sample')}
                       </button>
                     </div>
                   )}
@@ -1062,12 +1084,13 @@ export function MoniiApp() {
             </main>
 
             {/* Floating Dual Quick-Add Buttons (Camera & Mic) */}
+            {tab !== 'PROFILE' && (
             <div className="absolute right-3.5 bottom-[84px] z-30 flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={() => setAddSheetState({ dateKey: selectedDateKey, photoMode: true })}
-                title="Chụp ảnh hóa đơn / bữa ăn"
-                aria-label="Ghi nhanh kèm ảnh"
+                title={tr('Chụp ảnh hóa đơn / bữa ăn', 'Snap receipt / meal photo')}
+                aria-label={tr('Ghi nhanh kèm ảnh', 'Quick add with photo')}
                 className="w-12 h-12 rounded-full bg-[#365443] hover:bg-[#294234] text-white shadow-[0_10px_22px_-6px_rgba(32,56,43,0.65)] ring-4 ring-[#F7FAF7]/80 dark:ring-[#111815]/80 flex items-center justify-center transition active:scale-95 cursor-pointer"
               >
                 <Camera className="w-5 h-5" />
@@ -1076,17 +1099,18 @@ export function MoniiApp() {
               <button
                 type="button"
                 onClick={() => setShowVoiceSheet(true)}
-                title="Ghi nhanh bằng giọng nói"
-                aria-label="Ghi nhanh bằng giọng nói"
+                title={tr('Ghi nhanh bằng giọng nói', 'Quick voice entry')}
+                aria-label={tr('Ghi nhanh bằng giọng nói', 'Quick voice entry')}
                 className="w-12 h-12 rounded-full bg-[#365443] hover:bg-[#294234] text-white shadow-[0_10px_22px_-6px_rgba(32,56,43,0.65)] ring-4 ring-[#F7FAF7]/80 dark:ring-[#111815]/80 flex items-center justify-center transition active:scale-95 cursor-pointer"
               >
                 <Mic className="w-5 h-5" />
               </button>
             </div>
+            )}
 
             {/* Floating Pill Bottom Navigation Bar */}
             <nav
-              aria-label="Điều hướng chính"
+              aria-label={tr('Điều hướng chính', 'Main navigation')}
               className="absolute bottom-3 left-3 right-3 z-30 h-[62px] rounded-full bg-white/92 dark:bg-[#19231F]/92 backdrop-blur-md border border-[#E6EFE6] dark:border-[#2B3B33] shadow-[0_14px_30px_-10px_rgba(24,42,33,0.22)] px-2 grid grid-cols-4 items-center"
             >
               {navItems.map((item) => {
@@ -1147,7 +1171,7 @@ export function MoniiApp() {
 
             {showGallerySheet && (
               <PhotoGallerySheet
-                monthLabel={formatMonthLabel(year, monthIndex)}
+                monthLabel={formatMonth(year, monthIndex)}
                 transactions={monthTransactions}
                 settings={store.settings}
                 onClose={() => setShowGallerySheet(false)}

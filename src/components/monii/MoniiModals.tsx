@@ -23,6 +23,7 @@ import {
   parseVietnameseExpense,
 } from '../../data/seedData';
 import { MealPhotoArtwork } from './MoniiArtwork';
+import { useI18n } from '../../lib/i18n';
 
 const PHOTO_PRESETS: Array<{ id: NonNullable<Transaction['photoPreset']>; label: string }> = [
   { id: 'kimbap', label: 'Kimbap' },
@@ -87,6 +88,7 @@ export function DayDetailSheet({
   onDeleteTx: (id: string) => void;
   onAddForDay: (dateKey: string) => void;
 }) {
+  const { tr, catLabel, formatDate } = useI18n();
   const dayTxs = useMemo(
     () =>
       transactions
@@ -100,8 +102,8 @@ export function DayDetailSheet({
 
   return (
     <SheetFrame
-      title={`Ngày ${formatDisplayDateVi(dateKey)}`}
-      subtitle={`Chi -${formatVnd(dayExpense, settings.currency)} · Thu +${formatVnd(
+      title={tr(`Ngày ${formatDate(dateKey)}`, formatDate(dateKey))}
+      subtitle={`${tr('Chi', 'Exp')} -${formatVnd(dayExpense, settings.currency)} · ${tr('Thu', 'Inc')} +${formatVnd(
         dayIncome,
         settings.currency
       )}`}
@@ -110,7 +112,7 @@ export function DayDetailSheet({
       <div className="space-y-3">
         {dayTxs.length === 0 ? (
           <div className="rounded-2xl bg-white dark:bg-[#1E2924] border border-[#ECF2EC] dark:border-[#2A3932] py-8 text-center text-[13px] text-[#73857C]">
-            Chưa có giao dịch nào trong ngày này.
+            {tr('Chưa có giao dịch nào trong ngày này.', 'No transactions on this day.')}
           </div>
         ) : (
           dayTxs.map((tx) => {
@@ -141,7 +143,7 @@ export function DayDetailSheet({
                 <div className="flex-1 min-w-0">
                   <p className="text-[13px] font-bold truncate">{tx.title}</p>
                   <p className="text-[11px] text-[#72847B] dark:text-[#96ABA0] truncate">
-                    {cat.label}
+                    {catLabel(cat.id, cat.label)}
                     {tx.note ? ` · ${tx.note}` : ''}
                   </p>
                 </div>
@@ -160,7 +162,7 @@ export function DayDetailSheet({
                   <button
                     type="button"
                     onClick={() => onDeleteTx(tx.id)}
-                    aria-label="Xóa giao dịch"
+                    aria-label={tr('Xóa giao dịch', 'Delete transaction')}
                     className="p-1.5 rounded-full text-[#9AA9A1] hover:text-[#DC2626] hover:bg-[#FEE2E2] dark:hover:bg-[#492226] cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -177,7 +179,7 @@ export function DayDetailSheet({
           className="w-full py-3 rounded-2xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[13px] font-bold flex items-center justify-center gap-2 transition cursor-pointer"
         >
           <Plus className="w-4 h-4" />
-          <span>Thêm giao dịch ngày {Number(dateKey.split('-')[2])}</span>
+          <span>{tr(`Thêm giao dịch ngày ${Number(dateKey.split('-')[2])}`, `Add transaction for day ${Number(dateKey.split('-')[2])}`)}</span>
         </button>
       </div>
     </SheetFrame>
@@ -195,6 +197,7 @@ export function AddTransactionSheet({
   onClose: () => void;
   onSave: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
 }) {
+  const { tr, catLabel, formatDate } = useI18n();
   const [type, setType] = useState<TransactionType>('EXPENSE');
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
@@ -248,8 +251,8 @@ export function AddTransactionSheet({
 
   return (
     <SheetFrame
-      title={openPhotoPickerInitially ? 'Chụp / Ghi nhanh có ảnh' : 'Thêm giao dịch mới'}
-      subtitle={`Ngày ${formatDisplayDateVi(date)}`}
+      title={openPhotoPickerInitially ? tr('Chụp / Ghi nhanh có ảnh', 'Quick add with photo') : tr('Thêm giao dịch mới', 'Add transaction')}
+      subtitle={formatDate(date)}
       onClose={onClose}
     >
       <form onSubmit={handleSubmit} className="space-y-3.5">
@@ -267,7 +270,7 @@ export function AddTransactionSheet({
                 : 'text-[#6A7C72]'
             }`}
           >
-            Chi tiêu
+            {tr('Chi tiêu', 'Expense')}
           </button>
           <button
             type="button"
@@ -281,7 +284,7 @@ export function AddTransactionSheet({
                 : 'text-[#6A7C72]'
             }`}
           >
-            Thu nhập
+            {tr('Thu nhập', 'Income')}
           </button>
         </div>
 
@@ -290,7 +293,7 @@ export function AddTransactionSheet({
           <input
             type="text"
             inputMode="numeric"
-            placeholder="Số tiền (VD: 55000)"
+            placeholder={tr('Số tiền (VD: 55000)', 'Amount (e.g. 55000)')}
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
             required
@@ -308,7 +311,7 @@ export function AddTransactionSheet({
         {/* Title */}
         <input
           type="text"
-          placeholder="Nội dung (VD: Bún bò Huế, Cà phê muối...)"
+          placeholder={tr('Nội dung (VD: Bún bò Huế, Cà phê muối...)', 'Description (e.g. Lunch, Coffee...)')}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           required
@@ -330,7 +333,7 @@ export function AddTransactionSheet({
                     : 'bg-[#EEF3EE] dark:bg-[#23302A] text-[#4C6055] dark:text-[#AFC4B8]'
                 }`}
               >
-                {c.label}
+                {catLabel(c.id, c.label)}
               </button>
             );
           })}
@@ -341,7 +344,7 @@ export function AddTransactionSheet({
           <div className="flex items-center justify-between">
             <span className="text-[11.5px] font-bold text-[#4C6055] dark:text-[#B5CBBF] flex items-center gap-1.5">
               <ImageIcon className="w-3.5 h-3.5" />
-              Ảnh bữa ăn / hóa đơn
+              {tr('Ảnh bữa ăn / hóa đơn', 'Meal / receipt photo')}
             </span>
             <button
               type="button"
@@ -349,7 +352,7 @@ export function AddTransactionSheet({
               className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#2E6245] dark:text-[#9ED1B0] hover:underline cursor-pointer"
             >
               <Camera className="w-3.5 h-3.5" />
-              Tải ảnh từ máy
+              {tr('Tải ảnh từ máy', 'Upload photo')}
             </button>
             <input
               ref={fileInputRef}
@@ -407,7 +410,7 @@ export function AddTransactionSheet({
         {/* Note */}
         <input
           type="text"
-          placeholder="Ghi chú thêm (không bắt buộc)"
+          placeholder={tr('Ghi chú thêm (không bắt buộc)', 'Note (optional)')}
           value={note}
           onChange={(e) => setNote(e.target.value)}
           className="w-full px-3.5 py-2 rounded-xl bg-white dark:bg-[#1E2924] border border-[#DCE5DD] dark:border-[#2E3F36] text-[12.5px] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
@@ -417,7 +420,7 @@ export function AddTransactionSheet({
           type="submit"
           className="w-full py-3 rounded-2xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[13.5px] font-bold transition cursor-pointer"
         >
-          Lưu giao dịch
+          {tr('Lưu giao dịch', 'Save transaction')}
         </button>
       </form>
     </SheetFrame>
@@ -445,6 +448,7 @@ export function VoiceEntrySheet({
   onClose: () => void;
   onSave: (tx: Omit<Transaction, 'id' | 'createdAt'>) => void;
 }) {
+  const { tr, catLabel, formatDate } = useI18n();
   const [transcript, setTranscript] = useState('Ăn trưa bún chả 45k');
   const [listening, setListening] = useState(false);
   const [micNote, setMicNote] = useState<string | null>(null);
@@ -521,8 +525,8 @@ export function VoiceEntrySheet({
 
   return (
     <SheetFrame
-      title="Ghi chép bằng giọng nói"
-      subtitle={`Sẽ lưu vào ngày ${formatDisplayDateVi(defaultDate)}`}
+      title={tr('Ghi chép bằng giọng nói', 'Voice quick entry')}
+      subtitle={tr(`Sẽ lưu vào ngày ${formatDate(defaultDate)}`, `Will be saved on ${formatDate(defaultDate)}`)}
       onClose={onClose}
     >
       <div className="space-y-4">
@@ -535,12 +539,14 @@ export function VoiceEntrySheet({
                 ? 'bg-[#DC2626] text-white'
                 : 'bg-[#2E4C3B] text-white hover:bg-[#233B2E]'
             }`}
-            aria-label={listening ? 'Dừng ghi âm' : 'Bắt đầu ghi âm'}
+            aria-label={listening ? tr('Dừng ghi âm', 'Stop recording') : tr('Bắt đầu ghi âm', 'Start recording')}
           >
             {listening ? <MicOff className="w-7 h-7" /> : <Mic className="w-7 h-7" />}
           </button>
           <p className="mt-2 text-[12px] font-medium text-[#607369] dark:text-[#9CB2A5]">
-            {listening ? 'Đang nghe tiếng Việt...' : 'Chạm micro để nói hoặc chỉnh sửa câu bên dưới'}
+            {listening
+              ? tr('Đang nghe tiếng Việt...', 'Listening...')
+              : tr('Chạm micro để nói hoặc chỉnh sửa câu bên dưới', 'Tap mic to speak or edit below')}
           </p>
           {micNote && (
             <p className="mt-1 text-[11px] text-[#B45309] dark:text-[#FCD34D] text-center">
@@ -574,7 +580,7 @@ export function VoiceEntrySheet({
           <div className="rounded-2xl bg-[#EEF5EE] dark:bg-[#22332A] p-3.5 flex items-center justify-between gap-2">
             <div>
               <p className="text-[11px] font-bold text-[#4B6B58] dark:text-[#9AC9AA]">
-                Nhận diện tự động · {CATEGORY_MAP[parsed.category].label}
+                {tr('Nhận diện tự động', 'Detected')} · {catLabel(parsed.category, CATEGORY_MAP[parsed.category].label)}
               </p>
               <p className="text-[14px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] mt-0.5">
                 {parsed.title}
@@ -593,7 +599,7 @@ export function VoiceEntrySheet({
           </div>
         ) : (
           <p className="text-[12px] text-[#B91C1C] text-center">
-            Hãy kèm số tiền (VD: 45k, 100 nghìn, 2 triệu).
+            {tr('Hãy kèm số tiền (VD: 45k, 100 nghìn, 2 triệu).', 'Please include an amount (e.g. 45k, 100 nghìn, 2 triệu).')}
           </p>
         )}
 
@@ -603,7 +609,7 @@ export function VoiceEntrySheet({
           onClick={handleConfirm}
           className="w-full py-3 rounded-2xl bg-[#2E4C3B] hover:bg-[#233B2E] disabled:opacity-45 text-white text-[13.5px] font-bold transition cursor-pointer"
         >
-          Xác nhận ghi giao dịch
+          {tr('Xác nhận ghi giao dịch', 'Confirm transaction')}
         </button>
       </div>
     </SheetFrame>
@@ -623,17 +629,18 @@ export function PhotoGallerySheet({
   onClose: () => void;
   onSelectDate: (dateKey: string) => void;
 }) {
+  const { tr } = useI18n();
   const photos = transactions.filter((t) => t.photoPreset || t.photoDataUrl);
 
   return (
     <SheetFrame
-      title={`Thư viện ảnh (${photos.length})`}
+      title={`${tr('Thư viện ảnh', 'Photo gallery')} (${photos.length})`}
       subtitle={monthLabel}
       onClose={onClose}
     >
       {photos.length === 0 ? (
         <div className="py-10 text-center text-[13px] text-[#73857C]">
-          Chưa có ảnh hóa đơn hay bữa ăn nào trong tháng này.
+          {tr('Chưa có ảnh hóa đơn hay bữa ăn nào trong tháng này.', 'No receipt or meal photos this month.')}
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-3">

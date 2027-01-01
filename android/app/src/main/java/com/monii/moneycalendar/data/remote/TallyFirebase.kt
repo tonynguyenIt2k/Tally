@@ -37,6 +37,7 @@ import com.monii.moneycalendar.domain.model.Transaction
 import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.domain.model.VipConstants
+import com.monii.moneycalendar.util.DeviceIdentity
 import kotlinx.coroutines.tasks.await
 import java.time.LocalDate
 import java.util.Date
@@ -539,53 +540,378 @@ object TallyFirebase {
         }.getOrDefault(false)
     }
 
+    private const val DEVICE_LOCK_DAYS = 3L
+    private const val DEVICE_LOCK_REASON_3D =
+        "Tạm khóa 3 ngày do phát hiện 3 tài khoản đăng nhập trên cùng 1 thiết bị. Nếu tái phạm sẽ bị khóa vĩnh viễn."
+    private const val DEVICE_LOCK_REASON_PERM =
+        "Khóa vĩnh viễn do tái phạm đăng nhập nhiều tài khoản trên cùng 1 thiết bị."
+
+    private fun uniqueCappedUids(raw: Any?, addUid: String? = null): List<String> {
+        val out = mutableListOf<String>()
+        if (raw is List<*>) {
+            for (item in raw) {
+                val s = (item as? String)?.trim().orEmpty()
+                if (s.isNotEmpty() && s !in out && out.size < 10) {
+                    out.add(s)
+                }
+            }
+        }
+        val cleanAdd = addUid?.trim().orEmpty()
+        if (cleanAdd.isNotEmpty() && cleanAdd !in out && out.size < 10) {
+            out.add(cleanAdd)
+        }
+        return out
+    }
+
     suspend fun ensureRemoteSubscription(
         context: Context,
         profile: FirebaseUserProfile
     ): Result<SubscriptionInfo> = runCatching {
         val nowMs = System.currentTimeMillis()
         val defaultTrialEndMs = nowMs + VipConstants.TRIAL_DURATION_DAYS * VipConstants.DAY_MS
-        val db = firestore(context) ?: return@runCatching SubscriptionInfo(
-            uid = profile.uid,
-            tier = SubscriptionTier.FREE,
-            vipUntilMs = nowMs,
-            trialEndsAtMs = defaultTrialEndMs,
-            source = SubscriptionSource.TRIAL
-        )
         val safeUid = sanitizeId(profile.uid)
-        val ref = db.collection("subscriptions").document(safeUid)
-        val snap = ref.get().await()
-        if (snap.exists()) {
+        val isAdminAccount = profile.email.equals(VipConstants.ADMIN_EMAIL, ignoreCase = true)
+
+        val db = firestore(context) ?: return@runCatching SubscriptionInfo(
+            uid = safeUid,
+            tier = if (isAdminAccount) SubscriptionTier.VIP_LIFETIME else SubscriptionTier.FREE,
+            vipUntilMs = if (isAdminAccount) VipConstants.VIP_LIFETIME_SENTINEL_MS else nowMs,
+            trialEndsAtMs = if (isAdminAccount) nowMs else defaultTrialEndMs,
+            source = if (isAdminAccount) SubscriptionSource.ADMIN else SubscriptionSource.TRIAL,
+            trialEligible = true
+        )
+
+        val subRef = db.collection("subscriptions").document(safeUid)
+        val snap = subRef.get().await()
+        val existingSub = if (snap.exists()) parseSubSnapshot(safeUid, snap) else null
+
+        // Admin account is exempt from multi-account device penalties & locking.
+        if (isAdminAccount) {
+            if (existingSub != null) return@runCatching existingSub
+            if (profile.emailVerified) {
+                subRef.set(
+                    hashMapOf<String, Any>(
+                        "uid" to safeUid,
+                        "tier" to SubscriptionTier.VIP_LIFETIME.storageKey,
+                        "vipUntil" to Timestamp(Date(VipConstants.VIP_LIFETIME_SENTINEL_MS)),
+                        "trialEndsAt" to Timestamp(Date(nowMs)),
+                        "source" to SubscriptionSource.ADMIN.storageKey,
+                        "isLocked" to false,
+                        "lockReason" to "",
+                        "isPermanentLock" to false,
+                        "trialEligible" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             return@runCatching SubscriptionInfo(
                 uid = safeUid,
-                tier = SubscriptionTier.fromKey(snap.getString("tier")),
-                vipUntilMs = snap.getTimestamp("vipUntil")?.toDate()?.time ?: 0L,
-                trialEndsAtMs = snap.getTimestamp("trialEndsAt")?.toDate()?.time ?: 0L,
-                source = SubscriptionSource.fromKey(snap.getString("source")),
-                lastPromoCode = snap.getString("lastPromoCode")?.takeIf { it.isNotBlank() },
-                isLocked = snap.getBoolean("isLocked") ?: false,
-                lockReason = snap.getString("lockReason")?.takeIf { it.isNotBlank() }
+                tier = SubscriptionTier.VIP_LIFETIME,
+                vipUntilMs = VipConstants.VIP_LIFETIME_SENTINEL_MS,
+                trialEndsAtMs = nowMs,
+                source = SubscriptionSource.ADMIN,
+                isLocked = false,
+                isPermanentLock = false,
+                trialEligible = true
             )
         }
-        if (profile.emailVerified) {
-            val payload = hashMapOf<String, Any>(
+
+        // Unverified accounts receive read-only provisional status without writing Firestore.
+        if (!profile.emailVerified) {
+            return@runCatching existingSub ?: SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.FREE,
+                vipUntilMs = nowMs,
+                trialEndsAtMs = defaultTrialEndMs,
+                source = SubscriptionSource.TRIAL,
+                trialEligible = true
+            )
+        }
+
+        // Keep permanently locked accounts locked immediately.
+        if (existingSub?.isLocked == true && existingSub.isPermanentLock) {
+            return@runCatching existingSub
+        }
+
+        val deviceId = DeviceIdentity.getDeviceId(context)
+        val deviceRef = db.collection("deviceRegistries").document(deviceId)
+        val devSnap = deviceRef.get().await()
+
+        if (!devSnap.exists()) {
+            // First verified account on this device claims the single 3-day new-user trial.
+            val batch = db.batch()
+            batch.set(
+                deviceRef,
+                hashMapOf<String, Any>(
+                    "deviceId" to deviceId,
+                    "trialClaimedByUid" to safeUid,
+                    "accountUids" to listOf(safeUid),
+                    "postUnlockUids" to listOf(safeUid),
+                    "strikeCount" to 0L,
+                    "lockedUntil" to FieldValue.serverTimestamp(),
+                    "isPermanentLock" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (existingSub == null) {
+                batch.set(
+                    subRef,
+                    hashMapOf<String, Any>(
+                        "uid" to safeUid,
+                        "tier" to SubscriptionTier.FREE.storageKey,
+                        "vipUntil" to FieldValue.serverTimestamp(),
+                        "trialEndsAt" to Timestamp(Date(defaultTrialEndMs)),
+                        "source" to SubscriptionSource.TRIAL.storageKey,
+                        "isLocked" to false,
+                        "lockReason" to "",
+                        "isPermanentLock" to false,
+                        "lastDeviceId" to deviceId,
+                        "trialEligible" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                batch.commit().await()
+                return@runCatching SubscriptionInfo(
+                    uid = safeUid,
+                    tier = SubscriptionTier.FREE,
+                    vipUntilMs = nowMs,
+                    trialEndsAtMs = defaultTrialEndMs,
+                    source = SubscriptionSource.TRIAL,
+                    isLocked = false,
+                    isPermanentLock = false,
+                    lastDeviceId = deviceId,
+                    trialEligible = true
+                )
+            }
+
+            val canUnlockExpiredTemp = existingSub.isLocked &&
+                !existingSub.isPermanentLock &&
+                existingSub.lockedUntilMs in 1..nowMs
+
+            if (canUnlockExpiredTemp || existingSub.lastDeviceId != deviceId) {
+                val patch = hashMapOf<String, Any>(
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (canUnlockExpiredTemp) {
+                    patch["isLocked"] = false
+                    patch["lockReason"] = ""
+                }
+                if (existingSub.lastDeviceId != deviceId) {
+                    patch["lastDeviceId"] = deviceId
+                }
+                batch.update(subRef, patch)
+            }
+            batch.commit().await()
+            return@runCatching existingSub.copy(
+                isLocked = if (canUnlockExpiredTemp) false else existingSub.isLocked,
+                lockReason = if (canUnlockExpiredTemp) null else existingSub.lockReason,
+                lastDeviceId = deviceId
+            )
+        }
+
+        // Device already registered in Firestore.
+        val trialClaimedByUid = devSnap.getString("trialClaimedByUid").orEmpty()
+        val isTrialOwner = trialClaimedByUid == safeUid
+        val prevAccountUids = uniqueCappedUids(devSnap.get("accountUids"))
+        val nextAccountUids = uniqueCappedUids(prevAccountUids, safeUid)
+        val prevPostUnlockUids = uniqueCappedUids(devSnap.get("postUnlockUids"))
+        val prevStrike = (devSnap.getLong("strikeCount") ?: 0L).toInt()
+        val prevLockedUntilMs = devSnap.getTimestamp("lockedUntil")?.toDate()?.time ?: 0L
+        val prevPermanent = devSnap.getBoolean("isPermanentLock") ?: false
+        val prevUpdatedAtMs = devSnap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+
+        var nextPostUnlockUids = prevPostUnlockUids
+        var nextStrike = prevStrike
+        var nextLockedUntilMs = prevLockedUntilMs
+        var nextPermanent = prevPermanent
+        var violationJustTriggered = false
+
+        when {
+            prevPermanent -> {
+                nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid)
+            }
+            prevStrike == 0 -> {
+                nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid)
+                if (nextAccountUids.size >= 3) {
+                    // Strike 1: 3 distinct accounts on same device -> lock ALL 3 for 3 days.
+                    nextStrike = 1
+                    nextPermanent = false
+                    nextLockedUntilMs = nowMs + DEVICE_LOCK_DAYS * VipConstants.DAY_MS
+                    violationJustTriggered = true
+                }
+            }
+            prevStrike == 1 -> {
+                if (prevLockedUntilMs > nowMs) {
+                    nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid)
+                    if (nextAccountUids.size > prevAccountUids.size && nextAccountUids.size >= 4) {
+                        nextStrike = 2
+                        nextPermanent = true
+                        nextLockedUntilMs = VipConstants.VIP_LIFETIME_SENTINEL_MS
+                        violationJustTriggered = true
+                    }
+                } else {
+                    // 3-day temporary lock expired.
+                    nextPostUnlockUids = if (prevUpdatedAtMs < prevLockedUntilMs) {
+                        listOf(safeUid)
+                    } else {
+                        uniqueCappedUids(nextPostUnlockUids, safeUid)
+                    }
+                    // Repeat offense: 4th new account OR 3+ accounts signing in again after unlock.
+                    if (nextAccountUids.size >= 4 || nextPostUnlockUids.size >= 3) {
+                        nextStrike = 2
+                        nextPermanent = true
+                        nextLockedUntilMs = VipConstants.VIP_LIFETIME_SENTINEL_MS
+                        violationJustTriggered = true
+                    }
+                }
+            }
+        }
+
+        val deviceCurrentlyLocked = nextPermanent || (nextStrike >= 1 && nextLockedUntilMs > nowMs)
+        val lockReason = if (nextPermanent) DEVICE_LOCK_REASON_PERM else DEVICE_LOCK_REASON_3D
+        val lockUntilTs = Timestamp(Date(if (nextLockedUntilMs > 0L) nextLockedUntilMs else nowMs))
+
+        val deviceNeedsUpdate =
+            nextAccountUids.size != prevAccountUids.size ||
+                nextPostUnlockUids != prevPostUnlockUids ||
+                nextStrike != prevStrike ||
+                nextPermanent != prevPermanent ||
+                violationJustTriggered
+
+        val batch = db.batch()
+        if (deviceNeedsUpdate) {
+            val devPatch = hashMapOf<String, Any>(
+                "accountUids" to nextAccountUids,
+                "postUnlockUids" to nextPostUnlockUids,
+                "strikeCount" to nextStrike.toLong(),
+                "lockedUntil" to lockUntilTs,
+                "isPermanentLock" to nextPermanent,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (violationJustTriggered) {
+                devPatch["lastViolationAt"] = FieldValue.serverTimestamp()
+            }
+            batch.update(deviceRef, devPatch)
+        }
+
+        var subDirty = false
+        val resultSub: SubscriptionInfo
+        if (existingSub == null) {
+            val trialEligible = isTrialOwner
+            val trialEndsAtMs = if (trialEligible) defaultTrialEndMs else nowMs
+            val subPayload = hashMapOf<String, Any>(
                 "uid" to safeUid,
                 "tier" to SubscriptionTier.FREE.storageKey,
                 "vipUntil" to FieldValue.serverTimestamp(),
-                "trialEndsAt" to Timestamp(Date(defaultTrialEndMs)),
+                "trialEndsAt" to if (trialEligible) Timestamp(Date(trialEndsAtMs)) else FieldValue.serverTimestamp(),
                 "source" to SubscriptionSource.TRIAL.storageKey,
+                "isLocked" to deviceCurrentlyLocked,
+                "lockReason" to if (deviceCurrentlyLocked) lockReason else "",
+                "isPermanentLock" to (deviceCurrentlyLocked && nextPermanent),
+                "lastDeviceId" to deviceId,
+                "trialEligible" to trialEligible,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            ref.set(payload).await()
+            if (deviceCurrentlyLocked) {
+                subPayload["lockedUntil"] = lockUntilTs
+            }
+            batch.set(subRef, subPayload)
+            subDirty = true
+            resultSub = SubscriptionInfo(
+                uid = safeUid,
+                tier = SubscriptionTier.FREE,
+                vipUntilMs = nowMs,
+                trialEndsAtMs = trialEndsAtMs,
+                source = SubscriptionSource.TRIAL,
+                isLocked = deviceCurrentlyLocked,
+                lockReason = if (deviceCurrentlyLocked) lockReason else null,
+                lockedUntilMs = if (deviceCurrentlyLocked) nextLockedUntilMs else 0L,
+                isPermanentLock = deviceCurrentlyLocked && nextPermanent,
+                lastDeviceId = deviceId,
+                trialEligible = trialEligible
+            )
+        } else {
+            val patch = hashMapOf<String, Any>()
+            var updatedSub = existingSub.copy(lastDeviceId = deviceId)
+            if (existingSub.lastDeviceId != deviceId) {
+                patch["lastDeviceId"] = deviceId
+            }
+
+            if (deviceCurrentlyLocked) {
+                val canPropagate = existingSub.lastDeviceId == deviceId
+                if (canPropagate && (
+                        !existingSub.isLocked ||
+                            violationJustTriggered ||
+                            existingSub.isPermanentLock != nextPermanent ||
+                            existingSub.lockedUntilMs != nextLockedUntilMs
+                        )
+                ) {
+                    patch["isLocked"] = true
+                    patch["lockReason"] = lockReason
+                    patch["lockedUntil"] = lockUntilTs
+                    patch["isPermanentLock"] = nextPermanent
+                }
+                updatedSub = updatedSub.copy(
+                    isLocked = true,
+                    lockReason = lockReason,
+                    lockedUntilMs = nextLockedUntilMs,
+                    isPermanentLock = nextPermanent
+                )
+            } else if (
+                existingSub.isLocked &&
+                !existingSub.isPermanentLock &&
+                existingSub.lockedUntilMs in 1..nowMs
+            ) {
+                patch["isLocked"] = false
+                patch["lockReason"] = ""
+                updatedSub = updatedSub.copy(
+                    isLocked = false,
+                    lockReason = null
+                )
+            }
+
+            if (patch.isNotEmpty()) {
+                patch["updatedAt"] = FieldValue.serverTimestamp()
+                batch.update(subRef, patch)
+                subDirty = true
+            }
+            resultSub = updatedSub
         }
-        SubscriptionInfo(
-            uid = safeUid,
-            tier = SubscriptionTier.FREE,
-            vipUntilMs = nowMs,
-            trialEndsAtMs = defaultTrialEndMs,
-            source = SubscriptionSource.TRIAL
-        )
+
+        // Propagate lock to ALL companion accounts registered on this same device.
+        var companionUpdated = false
+        if (violationJustTriggered && nextAccountUids.size >= 3) {
+            val otherUids = nextAccountUids.filter { it != safeUid }
+            for (otherUid in otherUids) {
+                val otherSafeUid = sanitizeId(otherUid)
+                val otherRef = db.collection("subscriptions").document(otherSafeUid)
+                val otherSnap = runCatching { otherRef.get().await() }.getOrNull() ?: continue
+                if (!otherSnap.exists()) continue
+                if (otherSnap.getString("lastDeviceId") != deviceId) continue
+                val alreadyPerm = otherSnap.getBoolean("isPermanentLock") ?: false
+                if (alreadyPerm && !nextPermanent) continue
+                batch.update(
+                    otherRef,
+                    mapOf(
+                        "isLocked" to true,
+                        "lockReason" to lockReason,
+                        "lockedUntil" to lockUntilTs,
+                        "isPermanentLock" to nextPermanent,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                companionUpdated = true
+            }
+        }
+
+        if (deviceNeedsUpdate || subDirty || companionUpdated) {
+            batch.commit().await()
+        }
+        resultSub
     }
 
     suspend fun redeemPromoCode(
@@ -634,8 +960,8 @@ object TallyFirebase {
             ensureRemoteSubscription(context, profile).getOrThrow()
             subSnap = subRef.get().await()
         }
-        if (subSnap.getBoolean("isLocked") == true) {
-            throw IllegalStateException("Tài khoản đang bị tạm khóa, không thể kích hoạt mã.")
+        if (VipConstants.isCurrentlyLocked(parseSubSnapshot(safeUid, subSnap))) {
+            throw IllegalStateException("Tài khoản đang bị khóa, không thể kích hoạt mã.")
         }
         val existingVipMs = subSnap.getTimestamp("vipUntil")?.toDate()?.time ?: nowMs
         val existingTrialMs = subSnap.getTimestamp("trialEndsAt")?.toDate()?.time
@@ -786,7 +1112,11 @@ object TallyFirebase {
             source = SubscriptionSource.fromKey(doc.getString("source")),
             lastPromoCode = doc.getString("lastPromoCode")?.takeIf { it.isNotBlank() },
             isLocked = doc.getBoolean("isLocked") ?: false,
-            lockReason = doc.getString("lockReason")?.takeIf { it.isNotBlank() }
+            lockReason = doc.getString("lockReason")?.takeIf { it.isNotBlank() },
+            lockedUntilMs = doc.getTimestamp("lockedUntil")?.toDate()?.time ?: 0L,
+            isPermanentLock = doc.getBoolean("isPermanentLock") ?: false,
+            lastDeviceId = doc.getString("lastDeviceId")?.takeIf { it.isNotBlank() },
+            trialEligible = doc.getBoolean("trialEligible") ?: true
         )
     }
 
@@ -829,7 +1159,7 @@ object TallyFirebase {
             )
         }
         users.sortedWith(
-            compareByDescending<AdminManagedUser> { it.subscription?.isLocked == true }
+            compareByDescending<AdminManagedUser> { VipConstants.isCurrentlyLocked(it.subscription) }
                 .thenByDescending { it.createdAtMs }
         )
     }
@@ -846,6 +1176,7 @@ object TallyFirebase {
         val ref = db.collection("subscriptions").document(safeUid)
         val cleanReason = if (isLocked) reason?.trim()?.take(160).orEmpty() else ""
         val nowMs = System.currentTimeMillis()
+        val lockUntilMs = if (isLocked) VipConstants.VIP_LIFETIME_SENTINEL_MS else nowMs
         if (existingSub == null) {
             val payload = hashMapOf<String, Any>(
                 "uid" to safeUid,
@@ -855,6 +1186,8 @@ object TallyFirebase {
                 "source" to SubscriptionSource.ADMIN.storageKey,
                 "isLocked" to isLocked,
                 "lockReason" to cleanReason,
+                "isPermanentLock" to isLocked,
+                "lockedUntil" to Timestamp(Date(lockUntilMs)),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -866,19 +1199,25 @@ object TallyFirebase {
                 trialEndsAtMs = nowMs,
                 source = SubscriptionSource.ADMIN,
                 isLocked = isLocked,
-                lockReason = cleanReason.takeIf { it.isNotBlank() }
+                lockReason = cleanReason.takeIf { it.isNotBlank() },
+                lockedUntilMs = if (isLocked) VipConstants.VIP_LIFETIME_SENTINEL_MS else 0L,
+                isPermanentLock = isLocked
             )
         } else {
             ref.update(
                 mapOf(
                     "isLocked" to isLocked,
                     "lockReason" to cleanReason,
+                    "isPermanentLock" to isLocked,
+                    "lockedUntil" to Timestamp(Date(lockUntilMs)),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             existingSub.copy(
                 isLocked = isLocked,
-                lockReason = cleanReason.takeIf { it.isNotBlank() }
+                lockReason = cleanReason.takeIf { it.isNotBlank() },
+                lockedUntilMs = if (isLocked) VipConstants.VIP_LIFETIME_SENTINEL_MS else 0L,
+                isPermanentLock = isLocked
             )
         }
     }

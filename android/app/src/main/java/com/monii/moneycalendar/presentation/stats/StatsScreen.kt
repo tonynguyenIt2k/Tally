@@ -37,20 +37,26 @@ import com.monii.moneycalendar.domain.model.TransactionCategory
 import com.monii.moneycalendar.domain.model.TransactionType
 import com.monii.moneycalendar.presentation.components.SwipeableTransactionRow
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppLanguage
+import com.monii.moneycalendar.util.LocalAppLanguage
 import com.monii.moneycalendar.util.TransactionLocationStore
+import com.monii.moneycalendar.util.dayOfWeekByLang
+import com.monii.moneycalendar.util.displayLabel
 import com.monii.moneycalendar.util.formatCompactVnd
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class StatsSubTab(val label: String) {
-    CATEGORY("Danh mục"),
-    CALENDAR("Lịch"),
-    MAP("Bản đồ")
+private enum class StatsSubTab(val labelVi: String, val labelEn: String) {
+    CATEGORY("Danh mục", "Categories"),
+    CALENDAR("Lịch", "Calendar"),
+    MAP("Bản đồ", "Map");
+
+    fun label(lang: AppLanguage): String = if (lang.isEn) labelEn else labelVi
 }
 
 @Composable
@@ -94,6 +100,7 @@ fun StatsScreen(
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
+            val lang = LocalAppLanguage.current
             StatsSubTab.entries.forEach { tab ->
                 val active = activeSubTab == tab
                 Box(
@@ -109,7 +116,7 @@ fun StatsScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = tab.label,
+                        text = tab.label(lang),
                         fontSize = 12.5.sp,
                         fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
                         color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
@@ -183,10 +190,10 @@ private fun StatsCategoryTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Rounded.TrendingDown, contentDescription = null, tint = ExpenseRed, modifier = Modifier.size(15.dp))
-                        Text("Tổng chi tiêu", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF6A7B72))
+                        Text(tr("Tổng chi tiêu", "Total expense"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF6A7B72))
                     }
                     Text(formatVnd(state.totalExpenseVnd), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = expenseColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("TB ${formatCompactVnd(state.avgPerActiveDayVnd)} / ngày có chi", fontSize = 10.5.sp, color = if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF788A81))
+                    Text(tr("TB ${formatCompactVnd(state.avgPerActiveDayVnd)} / ngày có chi", "Avg ${formatCompactVnd(state.avgPerActiveDayVnd)} / active day"), fontSize = 10.5.sp, color = if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF788A81))
                 }
             }
 
@@ -198,10 +205,10 @@ private fun StatsCategoryTab(
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Rounded.TrendingUp, contentDescription = null, tint = IncomeGreen, modifier = Modifier.size(15.dp))
-                        Text("Tổng thu nhập", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF6A7B72))
+                        Text(tr("Tổng thu nhập", "Total income"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF6A7B72))
                     }
                     Text(formatVnd(state.totalIncomeVnd), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = incomeColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Tiết kiệm ${state.savingPercent}%", fontSize = 10.5.sp, color = if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF788A81))
+                    Text(tr("Tiết kiệm ${state.savingPercent}%", "Saved ${state.savingPercent}%"), fontSize = 10.5.sp, color = if (isDarkTheme) Color(0xFF8CA296) else Color(0xFF788A81))
                 }
             }
         }
@@ -213,11 +220,11 @@ private fun StatsCategoryTab(
             modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Cơ cấu chi theo danh mục", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(tr("Cơ cấu chi theo danh mục", "Spending by category"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
 
                 if (state.categories.isEmpty()) {
                     Text(
-                        text = "Chưa có dữ liệu chi tiêu tháng này.",
+                        text = tr("Chưa có dữ liệu chi tiêu tháng này.", "No spending data for this month."),
                         fontSize = 12.sp,
                         color = Color(0xFF7A8C83),
                         modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp)
@@ -254,11 +261,12 @@ private fun StatsCategoryTab(
                                 }
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Tổng chi", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF7A8C83))
+                                Text(tr("Tổng chi", "Spent"), fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF7A8C83))
                                 Text(formatCompactVnd(state.totalExpenseVnd), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
                             }
                         }
 
+                        val catLang = LocalAppLanguage.current
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             state.categories.take(5).forEach { cat ->
                                 Row(
@@ -273,7 +281,7 @@ private fun StatsCategoryTab(
                                     ) {
                                         Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(categoryColor(cat.category.name)))
                                         Text(
-                                            text = cat.category.labelVi,
+                                            text = cat.category.displayLabel(catLang),
                                             fontSize = 12.sp,
                                             color = if (isDarkTheme) Color(0xFFD9E7DF) else Color(0xFF31443A),
                                             maxLines = 1,
@@ -296,17 +304,17 @@ private fun StatsCategoryTab(
             modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Top ngày chi tiêu cao nhất", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                Text(tr("Top ngày chi tiêu cao nhất", "Top spending days"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
 
                 if (state.topDays.isEmpty()) {
-                    Text("Không có dữ liệu.", fontSize = 12.sp, color = Color(0xFF7A8C83))
+                    Text(tr("Không có dữ liệu.", "No data."), fontSize = 12.sp, color = Color(0xFF7A8C83))
                 } else {
                     state.topDays.forEach { item ->
                         val ratio = (item.amountVnd.toFloat() / state.maxDayVnd.toFloat()).coerceIn(0.08f, 1f)
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(
-                                    text = "Ngày ${item.dayOfMonth}/${currentMonth.monthValue}",
+                                    text = "${tr("Ngày", "Day")} ${item.dayOfMonth}/${currentMonth.monthValue}",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (isDarkTheme) Color(0xFFD9E7DF) else Color(0xFF31443A)
@@ -431,8 +439,9 @@ private fun StatsHeatmapCalendarTab(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val filterLang = LocalAppLanguage.current
                         Text(
-                            text = selectedCategory?.labelVi ?: "Tất cả danh mục",
+                            text = selectedCategory?.displayLabel(filterLang) ?: tr("Tất cả danh mục", "All categories"),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -445,12 +454,13 @@ private fun StatsHeatmapCalendarTab(
                     onDismissRequest = { showCategoryMenu = false }
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Tất cả danh mục", fontWeight = FontWeight.SemiBold) },
+                        text = { Text(tr("Tất cả danh mục", "All categories"), fontWeight = FontWeight.SemiBold) },
                         onClick = {
                             onSelectCategory(null)
                             showCategoryMenu = false
                         }
                     )
+                    val menuLang = LocalAppLanguage.current
                     listOf(
                         TransactionCategory.FOOD,
                         TransactionCategory.DRINK,
@@ -462,7 +472,7 @@ private fun StatsHeatmapCalendarTab(
                         TransactionCategory.OTHER
                     ).forEach { cat ->
                         DropdownMenuItem(
-                            text = { Text(cat.labelVi) },
+                            text = { Text(cat.displayLabel(menuLang)) },
                             onClick = {
                                 onSelectCategory(cat)
                                 showCategoryMenu = false
@@ -491,7 +501,12 @@ private fun StatsHeatmapCalendarTab(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN").forEach { d ->
+                    val heatDays = if (LocalAppLanguage.current.isEn) {
+                        listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+                    } else {
+                        listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
+                    }
+                    heatDays.forEach { d ->
                         Text(
                             text = d,
                             fontSize = 11.sp,
@@ -571,13 +586,14 @@ private fun StatsHeatmapCalendarTab(
         }
 
         // Selected Day Timeline Header
+        val statsLang = LocalAppLanguage.current
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${dayOfWeekVi(selectedDate.dayOfWeek)}, ${selectedDate.dayOfMonth}/${selectedDate.monthValue}",
+                text = "${dayOfWeekByLang(selectedDate.dayOfWeek, statsLang)}, ${selectedDate.dayOfMonth}/${selectedDate.monthValue}",
                 fontSize = 14.5.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -598,7 +614,7 @@ private fun StatsHeatmapCalendarTab(
                 modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(18.dp))
             ) {
                 Text(
-                    text = "Không có khoản chi nào trong ngày này.",
+                    text = tr("Không có khoản chi nào trong ngày này.", "No expenses on this day."),
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(20.dp),
@@ -607,7 +623,7 @@ private fun StatsHeatmapCalendarTab(
             }
         } else {
             Text(
-                text = "Vuốt phải để sửa · Vuốt trái để xoá",
+                text = tr("Vuốt phải để sửa · Vuốt trái để xoá", "Swipe right to edit · Swipe left to delete"),
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -620,7 +636,7 @@ private fun StatsHeatmapCalendarTab(
                         meta?.timeText?.takeIf { it.isNotBlank() }?.let { add(it) }
                         val placeOrNote = meta?.displayPlace?.takeIf { it.isNotBlank() }
                             ?: tx.note?.takeIf { it.isNotBlank() }
-                            ?: tx.category.labelVi
+                            ?: tx.category.displayLabel(statsLang)
                         add(placeOrNote)
                     }
                     SwipeableTransactionRow(
@@ -747,15 +763,6 @@ private fun formatHeatmapAmount(amount: Long): String {
     }
 }
 
-private fun dayOfWeekVi(day: DayOfWeek): String = when (day) {
-    DayOfWeek.MONDAY -> "Thứ Hai"
-    DayOfWeek.TUESDAY -> "Thứ Ba"
-    DayOfWeek.WEDNESDAY -> "Thứ Tư"
-    DayOfWeek.THURSDAY -> "Thứ Năm"
-    DayOfWeek.FRIDAY -> "Thứ Sáu"
-    DayOfWeek.SATURDAY -> "Thứ Bảy"
-    DayOfWeek.SUNDAY -> "Chủ Nhật"
-}
 
 private fun categoryVectorIcon(category: TransactionCategory): ImageVector = when (category) {
     TransactionCategory.FOOD -> Icons.Rounded.Restaurant

@@ -18,6 +18,7 @@ import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.domain.repository.SettingsRepository
 import com.monii.moneycalendar.presentation.theme.AppThemeMode
 import com.monii.moneycalendar.util.AppIconManager
+import com.monii.moneycalendar.util.AppLanguage
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -53,7 +54,10 @@ data class SessionUiState(
     val activeTourStep: Int? = null, // 0..4 matching GuidedTour.tsx
     val hasVipAccess: Boolean = true,
     val isAccountLocked: Boolean = false,
-    val accountLockReason: String? = null
+    val accountLockReason: String? = null,
+    val accountIsPermanentLock: Boolean = false,
+    val accountLockedUntilMs: Long = 0L,
+    val appLanguage: AppLanguage = AppLanguage.VI
 )
 
 private data class AuthTransientState(
@@ -138,8 +142,11 @@ class SessionViewModel @Inject constructor(
             selectedDate = date,
             activeTourStep = tourStep,
             hasVipAccess = user.isAdmin || VipConstants.evaluateEntitlement(user.subscription).hasAccess,
-            isAccountLocked = !user.isAdmin && user.subscription.isLocked,
-            accountLockReason = user.subscription.lockReason
+            isAccountLocked = !user.isAdmin && VipConstants.isCurrentlyLocked(user.subscription),
+            accountLockReason = user.subscription.lockReason,
+            accountIsPermanentLock = user.subscription.isPermanentLock,
+            accountLockedUntilMs = user.subscription.lockedUntilMs,
+            appLanguage = user.appLanguage
         )
     }.stateIn(
         scope = viewModelScope,
@@ -156,8 +163,11 @@ class SessionViewModel @Inject constructor(
             authProvider = prefs.userState.value.authProvider,
             emailVerified = prefs.userState.value.emailVerified,
             hasVipAccess = prefs.hasVipOrTrialAccess(),
-            isAccountLocked = !prefs.userState.value.isAdmin && prefs.userState.value.subscription.isLocked,
-            accountLockReason = prefs.userState.value.subscription.lockReason
+            isAccountLocked = !prefs.userState.value.isAdmin && VipConstants.isCurrentlyLocked(prefs.userState.value.subscription),
+            accountLockReason = prefs.userState.value.subscription.lockReason,
+            accountIsPermanentLock = prefs.userState.value.subscription.isPermanentLock,
+            accountLockedUntilMs = prefs.userState.value.subscription.lockedUntilMs,
+            appLanguage = prefs.userState.value.appLanguage
         )
     )
 
@@ -432,6 +442,10 @@ class SessionViewModel @Inject constructor(
     fun setThemeMode(mode: AppThemeMode) {
         prefs.setThemeMode(mode)
         AppIconManager.applyThemeIcon(appContext, mode)
+    }
+
+    fun setAppLanguage(lang: AppLanguage) {
+        prefs.setAppLanguage(lang)
     }
 
     fun replayTour() {

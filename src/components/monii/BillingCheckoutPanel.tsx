@@ -17,6 +17,7 @@ import {
 } from '../../types/monii';
 import { formatVnd } from '../../data/seedData';
 import { buildVietQrUrl } from '../../lib/subscriptionService';
+import { useI18n } from '../../lib/i18n';
 
 interface BillingCheckoutPanelProps {
   billingConfig: BillingConfig | null;
@@ -42,6 +43,7 @@ export function BillingCheckoutPanel({
   onCreateOrder,
   onCheckStatus,
 }: BillingCheckoutPanelProps) {
+  const { tr } = useI18n();
   const [selectedPlan, setSelectedPlan] = useState<PaymentPlanTier>('VIP_LIFETIME');
   const [creating, setCreating] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -90,7 +92,7 @@ export function BillingCheckoutPanel({
       <div className="flex items-center justify-between gap-2">
         <p className="text-[11.5px] font-bold text-[#1F3128] dark:text-[#E7F2EB] flex items-center gap-1.5">
           <QrCode className="w-3.5 h-3.5 text-[#2E5D40] dark:text-[#8ED19C]" />
-          <span>Đăng ký gói VIP bằng chuyển khoản</span>
+          <span>{tr('Đăng ký gói VIP bằng chuyển khoản', 'Upgrade to VIP via bank transfer')}</span>
         </p>
       </div>
 
@@ -105,11 +107,11 @@ export function BillingCheckoutPanel({
               : 'border-[#E6EFE6] dark:border-[#2B3B33] bg-[#F8FAF8] dark:bg-[#202B26]'
           }`}
         >
-          <p className="text-[10.5px] font-bold text-[#5B6E64] dark:text-[#9CB2A5]">1 tháng</p>
+          <p className="text-[10.5px] font-bold text-[#5B6E64] dark:text-[#9CB2A5]">{tr('1 tháng', '1 month')}</p>
           <p className="text-[15px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] tabular-nums">
             {formatVnd(VIP_MONTHLY_PRICE_VND)}
           </p>
-          <p className="text-[9.5px] text-[#6D7E75] dark:text-[#8FA599]">Gia hạn 30 ngày</p>
+          <p className="text-[9.5px] text-[#6D7E75] dark:text-[#8FA599]">{tr('Gia hạn 30 ngày', '30 days access')}</p>
         </button>
 
         <button
@@ -122,22 +124,25 @@ export function BillingCheckoutPanel({
           }`}
         >
           <span className="absolute -top-2 right-2 px-1.5 py-0.5 rounded-full bg-[#A2741E] text-white text-[8.5px] font-extrabold">
-            TIẾT KIỆM
+            {tr('TIẾT KIỆM', 'BEST VALUE')}
           </span>
           <p className="text-[10.5px] font-bold text-[#8E6212] dark:text-[#F6D16C] flex items-center gap-1">
             <InfinityIcon className="w-3 h-3" />
-            <span>Vĩnh viễn</span>
+            <span>{tr('Vĩnh viễn', 'Lifetime')}</span>
           </p>
           <p className="text-[15px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] tabular-nums">
             {formatVnd(VIP_LIFETIME_PRICE_VND)}
           </p>
-          <p className="text-[9.5px] text-[#6D7E75] dark:text-[#C9B37C]">Trả 1 lần dùng mãi</p>
+          <p className="text-[9.5px] text-[#6D7E75] dark:text-[#C9B37C]">{tr('Trả 1 lần dùng mãi', 'One-time payment')}</p>
         </button>
       </div>
 
       {!hasBankConfig ? (
         <div className="rounded-xl bg-[#FAF6F0] dark:bg-[#232018] border border-[#E6DCD0] dark:border-[#3A352A] px-3 py-2 text-[11px] text-[#7A6136] dark:text-[#E0C890]">
-          Quản lý chưa thiết lập tài khoản ngân hàng nhận chuyển khoản. Bạn vẫn có thể nhập mã khuyến mại ở bên dưới.
+          {tr(
+            'Quản lý chưa thiết lập tài khoản ngân hàng nhận chuyển khoản. Bạn vẫn có thể nhập mã khuyến mại ở bên dưới.',
+            'Admin has not configured a receiving bank account yet. You can still redeem a promo code below.'
+          )}
         </div>
       ) : (
         <>
@@ -150,8 +155,8 @@ export function BillingCheckoutPanel({
             <Crown className="w-4 h-4" />
             <span>
               {creating
-                ? 'Đang tạo đơn...'
-                : `Tạo mã VietQR · ${
+                ? tr('Đang tạo đơn...', 'Creating order...')
+                : `${tr('Tạo mã VietQR', 'Generate VietQR')} · ${
                     selectedPlan === 'VIP_LIFETIME'
                       ? formatVnd(VIP_LIFETIME_PRICE_VND)
                       : formatVnd(VIP_MONTHLY_PRICE_VND)
@@ -170,8 +175,8 @@ export function BillingCheckoutPanel({
                 <span className="text-[11px] font-extrabold text-[#1F3128] dark:text-[#E7F2EB] flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5 text-[#B45309]" />
                   <span>
-                    Chờ thanh toán ·{' '}
-                    {pendingOrder.planTier === 'VIP_LIFETIME' ? 'VIP Vĩnh viễn' : 'VIP 1 tháng'}
+                    {tr('Chờ thanh toán', 'Pending')} ·{' '}
+                    {pendingOrder.planTier === 'VIP_LIFETIME' ? tr('VIP Vĩnh viễn', 'Lifetime VIP') : tr('VIP 1 tháng', '1-month VIP')}
                   </span>
                 </span>
                 <button
@@ -181,27 +186,27 @@ export function BillingCheckoutPanel({
                   className="px-2 py-1 rounded-lg bg-white dark:bg-[#1A2420] text-[10px] font-bold text-[#2E4C3B] dark:text-[#A8DFBA] flex items-center gap-1 cursor-pointer disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3 h-3 ${checking ? 'animate-spin' : ''}`} />
-                  <span>Kiểm tra</span>
+                  <span>{tr('Kiểm tra', 'Check')}</span>
                 </button>
               </div>
 
               <div className="flex justify-center bg-white rounded-xl p-2">
                 <img
                   src={buildVietQrUrl(billingConfig, pendingOrder.amountVnd, pendingOrder.transferCode)}
-                  alt="Mã VietQR thanh toán Tally VIP"
+                  alt="VietQR payment code for Tally VIP"
                   className="w-48 h-48 object-contain"
                 />
               </div>
 
               <div className="space-y-1.5 text-[11px]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#66786F] dark:text-[#96ACA0]">Ngân hàng</span>
+                  <span className="text-[#66786F] dark:text-[#96ACA0]">{tr('Ngân hàng', 'Bank')}</span>
                   <span className="font-bold text-[#1F3128] dark:text-[#E7F2EB]">
                     {billingConfig.bankName} ({billingConfig.bankCode})
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#66786F] dark:text-[#96ACA0]">Số tài khoản</span>
+                  <span className="text-[#66786F] dark:text-[#96ACA0]">{tr('Số tài khoản', 'Account no.')}</span>
                   <button
                     type="button"
                     onClick={() => void copyText('acc', billingConfig.accountNumber)}
@@ -212,13 +217,13 @@ export function BillingCheckoutPanel({
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#66786F] dark:text-[#96ACA0]">Chủ tài khoản</span>
+                  <span className="text-[#66786F] dark:text-[#96ACA0]">{tr('Chủ tài khoản', 'Account name')}</span>
                   <span className="font-bold text-[#1F3128] dark:text-[#E7F2EB]">
                     {billingConfig.accountName}
                   </span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#66786F] dark:text-[#96ACA0]">Số tiền</span>
+                  <span className="text-[#66786F] dark:text-[#96ACA0]">{tr('Số tiền', 'Amount')}</span>
                   <button
                     type="button"
                     onClick={() => void copyText('amt', String(pendingOrder.amountVnd))}
@@ -229,7 +234,7 @@ export function BillingCheckoutPanel({
                   </button>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#66786F] dark:text-[#96ACA0]">Nội dung CK</span>
+                  <span className="text-[#66786F] dark:text-[#96ACA0]">{tr('Nội dung CK', 'Transfer memo')}</span>
                   <button
                     type="button"
                     onClick={() => void copyText('code', pendingOrder.transferCode)}
@@ -242,10 +247,19 @@ export function BillingCheckoutPanel({
               </div>
 
               <p className="text-[10px] text-[#5B6E64] dark:text-[#9CB2A5] leading-relaxed">
-                Giữ nguyên <strong className="text-[#1F3128] dark:text-white">đúng nội dung CK và số tiền</strong>.
+                {tr(
+                  'Giữ nguyên đúng nội dung CK và số tiền.',
+                  'Keep the exact transfer memo and amount.'
+                )}{' '}
                 {billingConfig.autoApproveEnabled
-                  ? ' Hệ thống sẽ tự động duyệt & gia hạn VIP ngay khi nhận được biến động số dư.'
-                  : ' Quản lý sẽ duyệt và kích hoạt VIP sau khi xác nhận chuyển khoản.'}
+                  ? tr(
+                      'Hệ thống sẽ tự động duyệt & gia hạn VIP ngay khi nhận được biến động số dư.',
+                      'VIP activates automatically once the transfer notification arrives.'
+                    )
+                  : tr(
+                      'Quản lý sẽ duyệt và kích hoạt VIP sau khi xác nhận chuyển khoản.',
+                      'Admin will review and activate VIP after verifying payment.'
+                    )}
               </p>
             </div>
           )}
@@ -256,7 +270,7 @@ export function BillingCheckoutPanel({
       {myOrders.length > 0 && (
         <div className="space-y-1.5 pt-1">
           <p className="text-[10.5px] font-bold text-[#66786F] dark:text-[#96ACA0]">
-            Lịch sử đơn của bạn ({myOrders.length})
+            {tr('Lịch sử đơn của bạn', 'Your order history')} ({myOrders.length})
           </p>
           <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
             {myOrders.map((ord) => (
@@ -266,7 +280,7 @@ export function BillingCheckoutPanel({
               >
                 <div className="min-w-0">
                   <p className="font-bold text-[#1F3128] dark:text-[#E7F2EB] truncate">
-                    {ord.planTier === 'VIP_LIFETIME' ? 'Vĩnh viễn' : '1 tháng'} · {formatVnd(ord.amountVnd)}
+                    {ord.planTier === 'VIP_LIFETIME' ? tr('Vĩnh viễn', 'Lifetime') : tr('1 tháng', '1 month')} · {formatVnd(ord.amountVnd)}
                   </p>
                   <p className="text-[9.5px] text-[#6D7E75] dark:text-[#96ACA0]">
                     {ord.transferCode} · {formatDateVi(ord.createdAtMs)}
@@ -281,7 +295,11 @@ export function BillingCheckoutPanel({
                       : 'bg-[#FEF3C7] text-[#92400E]'
                   }`}
                 >
-                  {ord.status === 'PAID' ? 'Đã duyệt' : ord.status === 'REJECTED' ? 'Từ chối' : 'Chờ duyệt'}
+                  {ord.status === 'PAID'
+                    ? tr('Đã duyệt', 'Approved')
+                    : ord.status === 'REJECTED'
+                    ? tr('Từ chối', 'Rejected')
+                    : tr('Chờ duyệt', 'Pending')}
                 </span>
               </div>
             ))}

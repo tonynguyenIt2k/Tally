@@ -41,12 +41,14 @@ import com.monii.moneycalendar.data.service.BankAutoTrackPrefs
 import com.monii.moneycalendar.data.service.BankQuickConfirmNotifier
 import com.monii.moneycalendar.domain.model.VipConstants
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppLanguage
 import com.monii.moneycalendar.util.AppUpdateChecker
 import com.monii.moneycalendar.util.AppUpdateInfo
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -55,6 +57,8 @@ import kotlinx.coroutines.launch
 fun ProfileScreen(
     isDarkTheme: Boolean,
     themeMode: AppThemeMode = if (isDarkTheme) AppThemeMode.DARK else AppThemeMode.LIGHT,
+    appLanguage: AppLanguage = AppLanguage.VI,
+    onSelectLanguage: (AppLanguage) -> Unit = {},
     onToggleTheme: () -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit = { onToggleTheme() },
     onReplayTour: () -> Unit,
@@ -178,14 +182,14 @@ fun ProfileScreen(
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(state.userName, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        text = if (state.userEmail.isNotBlank()) state.userEmail else "Chế độ Offline (Dữ liệu mẫu)",
+                        text = if (state.userEmail.isNotBlank()) state.userEmail else tr("Chế độ Offline (Dữ liệu mẫu)", "Offline mode (Sample data)"),
                         fontSize = 10.5.sp,
                         color = palette.heroSubText.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Hạn mức: ${formatVnd(state.settings.monthlyLimitVnd)} / tháng",
+                        text = tr("Hạn mức: ${formatVnd(state.settings.monthlyLimitVnd)} / tháng", "Budget: ${formatVnd(state.settings.monthlyLimitVnd)} / mo"),
                         fontSize = 10.5.sp,
                         color = palette.heroSubText
                     )
@@ -244,8 +248,8 @@ fun ProfileScreen(
             ) {
                 listOf(
                     Triple(0, "User (${state.adminUsers.size})", Icons.Rounded.ManageAccounts),
-                    Triple(1, if (pendingOrdersCount > 0) "Đơn CK ($pendingOrdersCount)" else "Đơn CK", Icons.Rounded.AccountBalance),
-                    Triple(2, "Mã (${state.adminPromoCodes.size})", Icons.Rounded.ConfirmationNumber)
+                    Triple(1, if (pendingOrdersCount > 0) tr("Đơn CK ($pendingOrdersCount)", "Orders ($pendingOrdersCount)") else tr("Đơn CK", "Orders"), Icons.Rounded.AccountBalance),
+                    Triple(2, tr("Mã (${state.adminPromoCodes.size})", "Codes (${state.adminPromoCodes.size})"), Icons.Rounded.ConfirmationNumber)
                 ).forEach { (idx, label, icon) ->
                     val active = adminTab == idx
                     Row(
@@ -329,7 +333,7 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Giao diện màu sắc", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Giao diện màu sắc", "Color theme"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -340,6 +344,11 @@ fun ProfileScreen(
                         Triple(AppThemeMode.DARK, Color(0xFF8ED19C), Color(0xFF1A2420))
                     ).forEach { (mode, dotColor, chipBg) ->
                         val selected = themeMode == mode
+                        val modeLabel = when (mode) {
+                            AppThemeMode.LIGHT -> tr("Sáng", "Light")
+                            AppThemeMode.PINK -> tr("Hồng", "Pink")
+                            AppThemeMode.DARK -> tr("Tối", "Dark")
+                        }
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -363,7 +372,7 @@ fun ProfileScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = mode.labelVi,
+                                text = modeLabel,
                                 fontSize = 12.sp,
                                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                 color = if (selected) {
@@ -378,6 +387,62 @@ fun ProfileScreen(
             }
         }
 
+        // Language Picker Card (Tiếng Việt / English)
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Language,
+                        contentDescription = null,
+                        tint = palette.primarySoftText,
+                        modifier = Modifier.size(17.dp)
+                    )
+                    Text(
+                        text = tr("Ngôn ngữ", "Language"),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AppLanguage.entries.forEach { langItem ->
+                        val selected = appLanguage == langItem
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (selected) palette.primarySoftBg else palette.subtleBg)
+                                .border(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) palette.primary else cardBorder,
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                .clickable { onSelectLanguage(langItem) }
+                                .padding(vertical = 10.dp, horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = langItem.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                color = if (selected) palette.primarySoftText else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Budget & Threshold Settings Form Card
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -385,26 +450,26 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(24.dp))
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Cài đặt hạn mức & màu lịch", fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                Text(tr("Cài đặt hạn mức & màu lịch", "Budget & color thresholds"), fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
 
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Tên hiển thị") },
+                    label = { Text(tr("Tên hiển thị", "Display name")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = limit,
                     onValueChange = { limit = it.filter { c -> c.isDigit() } },
-                    label = { Text("Hạn mức chi tiêu tháng (VND)") },
+                    label = { Text(tr("Hạn mức chi tiêu tháng (VND)", "Monthly budget (VND)")) },
                     supportingText = {
                         val parsed = limit.toLongOrNull()
                         Text(
                             text = if (parsed != null && parsed >= 100_000L) {
-                                "= ${formatVnd(parsed)} / tháng"
+                                "= ${formatVnd(parsed)} / ${tr("tháng", "mo")}"
                             } else {
-                                "Tối thiểu 100.000 ₫ (VD: 2000000 = 2 triệu)"
+                                tr("Tối thiểu 100.000 ₫ (VD: 2000000 = 2 triệu)", "Min 100,000 ₫ (e.g. 2000000)")
                             },
                             fontSize = 11.sp
                         )
@@ -417,7 +482,7 @@ fun ProfileScreen(
                     OutlinedTextField(
                         value = low,
                         onValueChange = { low = it.filter { c -> c.isDigit() } },
-                        label = { Text("Ngưỡng thấp (<)") },
+                        label = { Text(tr("Ngưỡng thấp (<)", "Low (<)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -425,7 +490,7 @@ fun ProfileScreen(
                     OutlinedTextField(
                         value = high,
                         onValueChange = { high = it.filter { c -> c.isDigit() } },
-                        label = { Text("Ngưỡng cao (>)") },
+                        label = { Text(tr("Ngưỡng cao (>)", "High (>)")) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         modifier = Modifier.weight(1f)
@@ -451,7 +516,7 @@ fun ProfileScreen(
                 ) {
                     Icon(if (savedFlash) Icons.Rounded.CheckCircle else Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (savedFlash) "Đã lưu cài đặt" else "Lưu thay đổi", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(if (savedFlash) tr("Đã lưu cài đặt", "Settings saved") else tr("Lưu thay đổi", "Save changes"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
 
                 if (!state.statusMessage.isNullOrBlank()) {
@@ -856,7 +921,7 @@ fun ProfileScreen(
                 }
 
                 ProfileActionPill(
-                    label = "Xem lại hướng dẫn sử dụng",
+                    label = tr("Xem lại hướng dẫn sử dụng", "Replay app guide"),
                     icon = Icons.Rounded.HelpOutline,
                     bg = if (isDarkTheme) Color(0xFF222D28) else Color(0xFFF6F8F7),
                     fg = if (isDarkTheme) Color(0xFFD5E4DB) else Color(0xFF31443A),
@@ -864,7 +929,7 @@ fun ProfileScreen(
                 )
 
                 ProfileActionPill(
-                    label = "Khôi phục dữ liệu mẫu tháng 12/2026",
+                    label = tr("Khôi phục dữ liệu mẫu tháng 12/2026", "Restore Dec 2026 sample data"),
                     icon = Icons.Rounded.RestartAlt,
                     bg = if (isDarkTheme) Color(0xFF352124) else Color(0xFFFDF4F4),
                     fg = if (isDarkTheme) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
@@ -885,7 +950,7 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Đăng xuất & quay lại giới thiệu",
+                        text = tr("Đăng xuất & quay lại giới thiệu", "Sign out & view intro"),
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = if (isDarkTheme) Color(0xFFB4C8BC) else Color(0xFF4C5F55)

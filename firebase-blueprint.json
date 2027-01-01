@@ -257,12 +257,32 @@
         },
         "isLocked": {
           "type": "boolean",
-          "description": "Admin-controlled account lock status."
+          "description": "Admin or device-abuse account lock status."
         },
         "lockReason": {
           "type": "string",
           "maxLength": 160,
           "description": "Optional reason shown when an account is locked."
+        },
+        "lockedUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Temporary lock expiration timestamp (far future 2099-12-31 for permanent lock)."
+        },
+        "isPermanentLock": {
+          "type": "boolean",
+          "description": "Whether the lock is permanent due to repeat multi-account device abuse."
+        },
+        "lastDeviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Hashed identifier of the device used for sign-in and anti-abuse tracking."
+        },
+        "trialEligible": {
+          "type": "boolean",
+          "description": "Whether this account received the one-time new-user free trial offer on its first device."
         },
         "createdAt": {
           "type": "string",
@@ -534,6 +554,74 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DeviceRegistry": {
+      "title": "DeviceRegistry",
+      "description": "Anti-abuse device tracking record ensuring only the first account per device receives the 3-day free trial and enforcing temporary 3-day or permanent locks when 3+ accounts share a device.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Hashed device identifier matching the document ID."
+        },
+        "trialClaimedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the first account on this device that claimed the 3-day free trial."
+        },
+        "accountUids": {
+          "type": "array",
+          "description": "Unique non-admin account UIDs observed on this device (capped at 10)."
+        },
+        "postUnlockUids": {
+          "type": "array",
+          "description": "Unique non-admin account UIDs observed after a temporary 3-day lock expired (capped at 10)."
+        },
+        "strikeCount": {
+          "type": "integer",
+          "description": "0 clean, 1 first violation (3-day lock for all accounts), 2+ repeat offense (permanent lock)."
+        },
+        "lockedUntil": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp for temporary 3-day lock or 2099-12-31 for permanent lock."
+        },
+        "isPermanentLock": {
+          "type": "boolean",
+          "description": "Whether this device and its accounts are permanently locked."
+        },
+        "lastViolationAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest multi-account violation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "deviceId",
+        "trialClaimedByUid",
+        "accountUids",
+        "postUnlockUids",
+        "strikeCount",
+        "lockedUntil",
+        "isPermanentLock",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -552,6 +640,10 @@
     "/subscriptions/{userId}": {
       "schema": { "$ref": "#/entities/Subscription" },
       "description": "Owner-readable and admin-managed VIP subscription and 3-day trial record."
+    },
+    "/deviceRegistries/{deviceId}": {
+      "schema": { "$ref": "#/entities/DeviceRegistry" },
+      "description": "Anti-abuse device tracking for one-trial-per-device and 3-account temporary/permanent locking."
     },
     "/promoCodes/{code}": {
       "schema": { "$ref": "#/entities/PromoCode" },

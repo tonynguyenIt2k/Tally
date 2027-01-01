@@ -4,6 +4,7 @@ import { TallyIcon } from './components/monii/MoniiArtwork';
 import { MoniiApp } from './components/monii/MoniiApp';
 import { ErrorBoundary } from './components/monii/ErrorBoundary';
 import { TallyLandingPage } from './components/landing/TallyLandingPage';
+import { useI18n } from './lib/i18n';
 
 type RootView = 'LANDING' | 'WEB_APP';
 
@@ -13,6 +14,7 @@ function getInitialView(): RootView {
 }
 
 export default function App() {
+  const { lang, setLang, tr } = useI18n();
   const [view, setView] = useState<RootView>(getInitialView);
 
   useEffect(() => {
@@ -80,39 +82,47 @@ export default function App() {
               onClick={() => openLandingSection('#dau-trang')}
               className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Trang chủ
+              {tr('Trang chủ', 'Home')}
             </button>
             <button
               type="button"
               onClick={() => openLandingSection('#anh-man-hinh')}
               className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Ảnh màn hình
+              {tr('Ảnh màn hình', 'Screenshots')}
             </button>
             <button
               type="button"
               onClick={() => openLandingSection('#tinh-nang')}
               className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Tính năng
+              {tr('Tính năng', 'Features')}
             </button>
             <button
               type="button"
               onClick={() => openLandingSection('#cai-dat')}
               className="hover:text-[#172A21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Cài đặt
+              {tr('Cài đặt', 'Setup')}
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setLang(lang === 'vi' ? 'en' : 'vi')}
+              aria-label={tr('Đổi sang tiếng Anh', 'Switch to Vietnamese')}
+              className="px-2.5 py-2 rounded-lg border border-[#CFD9D0] bg-white hover:bg-[#EAF1EB] text-[#234031] text-[12px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {lang === 'vi' ? 'VI' : 'EN'}
+            </button>
             <button
               type="button"
               onClick={() => openLandingSection('#tai-apk')}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#234031] hover:bg-[#193024] text-white text-[13px] font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Tải APK</span>
+              <span>{tr('Tải APK', 'Get APK')}</span>
             </button>
           </div>
         </div>

@@ -47,25 +47,42 @@ import com.monii.moneycalendar.presentation.session.SessionUiState
 import com.monii.moneycalendar.presentation.session.SessionViewModel
 import com.monii.moneycalendar.presentation.stats.StatsScreen
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.AppLanguage
 import com.monii.moneycalendar.util.AppUpdateChecker
 import com.monii.moneycalendar.util.AppUpdateInfo
+import com.monii.moneycalendar.util.LocalAppLanguage
 import com.monii.moneycalendar.util.PhotoStorageManager
 import com.monii.moneycalendar.util.SmartExpenseMemory
 import com.monii.moneycalendar.util.TransactionLocationStore
 import com.monii.moneycalendar.util.UpdateAvailableDialog
 import com.monii.moneycalendar.util.UpdateCheckResult
-import com.monii.moneycalendar.util.formatMonthLabel
+import com.monii.moneycalendar.util.formatMonthLabelByLang
+import com.monii.moneycalendar.util.trLang
 import com.monii.moneycalendar.widget.TallyWidgetConstants
 import com.monii.moneycalendar.widget.TallyWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-enum class MoniiRoute(val route: String, val label: String, val icon: ImageVector) {
-    Calendar("calendar", "Lịch", Icons.Rounded.DateRange),
-    Bills("bills", "Hóa đơn", Icons.Rounded.Description),
-    Stats("stats", "Thống kê", Icons.Rounded.PieChart),
-    Profile("profile", "Cá nhân", Icons.Rounded.Person);
+private val LOCK_DATE_TIME_FMT = DateTimeFormatter.ofPattern("HH:mm dd/MM/yyyy")
+
+private fun formatUnlockTime(ms: Long): String {
+    if (ms <= 0L) return ""
+    return runCatching {
+        Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(LOCK_DATE_TIME_FMT)
+    }.getOrDefault("")
+}
+
+enum class MoniiRoute(val route: String, val labelVi: String, val labelEn: String, val icon: ImageVector) {
+    Calendar("calendar", "Lịch", "Calendar", Icons.Rounded.DateRange),
+    Bills("bills", "Hóa đơn", "Bills", Icons.Rounded.Description),
+    Stats("stats", "Thống kê", "Stats", Icons.Rounded.PieChart),
+    Profile("profile", "Cá nhân", "Profile", Icons.Rounded.Person);
+
+    fun label(lang: AppLanguage): String = if (lang.isEn) labelEn else labelVi
 
     companion object {
         val bottomTabs: List<MoniiRoute>
@@ -92,10 +109,13 @@ fun MoniiNavGraph(
 ) {
     val isDark = session.isDarkTheme
     val palette = currentMoniiPalette(session.themeMode)
+    val lang = session.appLanguage
+
+    CompositionLocalProvider(LocalAppLanguage provides lang) {
 
     if (!session.hasCompletedOnboarding) {
         OnboardingScreen(onFinish = { sessionViewModel.finishOnboarding() })
-        return
+        return@CompositionLocalProvider
     }
 
     val context = LocalContext.current
@@ -130,7 +150,7 @@ fun MoniiNavGraph(
                 sessionViewModel.signInLocal(name = "Minh Anh", email = "", isGuest = true)
             }
         )
-        return
+        return@CompositionLocalProvider
     }
 
     if (session.isAccountLocked) {
@@ -167,17 +187,46 @@ fun MoniiNavGraph(
                             modifier = Modifier.size(28.dp)
                         )
                     }
+                    val isPerm = session.accountIsPermanentLock
+                    val unlockStr = if (!isPerm && session.accountLockedUntilMs > System.currentTimeMillis()) {
+                        formatUnlockTime(session.accountLockedUntilMs)
+                    } else ""
                     Text(
-                        text = "Tài khoản đã bị tạm khóa",
+                        text = if (isPerm) {
+                            trLang(lang, "Tài khoản đã bị khóa vĩnh viễn", "Account permanently locked")
+                        } else {
+                            trLang(lang, "Tài khoản đã bị tạm khóa 3 ngày", "Account temporarily locked (3 days)")
+                        },
                         fontSize = 18.sp,
                         fontWeight = FontWeight.ExtraBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = if (!session.accountLockReason.isNullOrBlank()) {
-                            "Lý do: ${session.accountLockReason}"
-                        } else {
-                            "Tài khoản của bạn hiện đang bị tạm khóa bởi quản lý. Vui lòng liên hệ quản trị viên để được hỗ trợ mở khóa."
+                        text = buildString {
+                            if (!session.accountLockReason.isNullOrBlank()) {
+                                append(trLang(lang, "Lý do: ", "Reason: "))
+                                append(session.accountLockReason)
+                            } else {
+                                append(
+                                    if (isPerm) {
+                                        trLang(
+                                            lang,
+                                            "Tài khoản của bạn đã bị khóa vĩnh viễn do vi phạm chính sách thiết bị hoặc quản trị viên khóa.",
+                                            "This account has been permanently locked due to repeat device policy violations or an admin action."
+                                        )
+                                    } else {
+                                        trLang(
+                                            lang,
+                                            "Tài khoản của bạn hiện đang bị tạm khóa. Vui lòng liên hệ quản trị viên hoặc chờ hết thời gian khóa.",
+                                            "Your account is currently suspended. Please wait until the suspension expires or contact support."
+                                        )
+                                    }
+                                )
+                            }
+                            if (unlockStr.isNotBlank()) {
+                                append("\n\n")
+                                append(trLang(lang, "Dự kiến mở khóa lúc: $unlockStr", "Unlocks at: $unlockStr"))
+                            }
                         },
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -196,7 +245,7 @@ fun MoniiNavGraph(
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kiểm tra lại trạng thái", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(trLang(lang, "Kiểm tra lại trạng thái", "Check status again"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                     OutlinedButton(
                         onClick = { sessionViewModel.signOut() },
@@ -207,12 +256,12 @@ fun MoniiNavGraph(
                     ) {
                         Icon(Icons.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Đăng xuất", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text(trLang(lang, "Đăng xuất", "Sign out"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
-        return
+        return@CompositionLocalProvider
     }
 
     val navController = rememberNavController()
@@ -417,7 +466,7 @@ fun MoniiNavGraph(
                             Icon(Icons.Rounded.ChevronLeft, contentDescription = "Tháng trước", tint = palette.arrowPillFg, modifier = Modifier.size(16.dp))
                         }
                         Text(
-                            text = formatMonthLabel(session.currentMonth),
+                            text = formatMonthLabelByLang(session.currentMonth, lang),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.headerTitle,
@@ -474,6 +523,8 @@ fun MoniiNavGraph(
                         ProfileScreen(
                             isDarkTheme = isDark,
                             themeMode = session.themeMode,
+                            appLanguage = lang,
+                            onSelectLanguage = { next -> sessionViewModel.setAppLanguage(next) },
                             onToggleTheme = { sessionViewModel.cycleThemeMode() },
                             onSelectThemeMode = { mode -> sessionViewModel.setThemeMode(mode) },
                             onReplayTour = {
@@ -570,10 +621,10 @@ fun MoniiNavGraph(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        Icon(tab.icon, contentDescription = tab.label, tint = if (selected) activeFg else inactiveFg, modifier = Modifier.size(19.dp))
+                        Icon(tab.icon, contentDescription = tab.label(lang), tint = if (selected) activeFg else inactiveFg, modifier = Modifier.size(19.dp))
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = tab.label,
+                            text = tab.label(lang),
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (selected) activeFg else inactiveFg,
@@ -685,7 +736,7 @@ fun MoniiNavGraph(
 
         if (showGallerySheet) {
             PhotoGallerySheet(
-                monthLabel = formatMonthLabel(session.currentMonth),
+                monthLabel = formatMonthLabelByLang(session.currentMonth, lang),
                 transactions = extras.transactions,
                 isDarkTheme = isDark,
                 onDismiss = { showGallerySheet = false },
@@ -733,5 +784,6 @@ fun MoniiNavGraph(
                 }
             )
         }
+    }
     }
 }

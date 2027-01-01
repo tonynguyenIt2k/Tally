@@ -22,6 +22,7 @@ import {
 } from '../../data/seedData';
 import { MealPhotoArtwork, MoniiMascot } from './MoniiArtwork';
 import { SponsoredAdBanner } from './VipSection';
+import { useI18n } from '../../lib/i18n';
 
 interface CalendarViewProps {
   year: number;
@@ -40,7 +41,8 @@ interface CalendarViewProps {
   onOpenVip?: () => void;
 }
 
-const WEEKDAYS = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const WEEKDAYS_VI = ['T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'CN'];
+const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export function CalendarView({
   year,
@@ -58,6 +60,8 @@ export function CalendarView({
   hasVipAccess = true,
   onOpenVip,
 }: CalendarViewProps) {
+  const { isEn, tr, catLabel, formatDate } = useI18n();
+  const weekdays = isEn ? WEEKDAYS_EN : WEEKDAYS_VI;
   const activeMonth = monthKey(year, monthIndex);
 
   const monthData = useMemo(() => {
@@ -103,29 +107,41 @@ export function CalendarView({
 
   const balanceConfig = useMemo(() => {
     if (balanceMode === 'REMAINING_BUDGET') {
-      return { label: 'HẠN MỨC CÒN LẠI', value: remainingBudget };
+      return { label: tr('HẠN MỨC CÒN LẠI', 'BUDGET LEFT'), value: remainingBudget };
     }
     if (balanceMode === 'NET_SAVING') {
-      return { label: 'TIẾT KIỆM THÁNG', value: Math.max(0, availableBalance) };
+      return { label: tr('TIẾT KIỆM THÁNG', 'MONTHLY SAVING'), value: Math.max(0, availableBalance) };
     }
-    return { label: 'KHẢ DỰNG THÁNG', value: availableBalance };
-  }, [balanceMode, availableBalance, remainingBudget]);
+    return { label: tr('KHẢ DỰNG THÁNG', 'AVAILABLE'), value: availableBalance };
+  }, [balanceMode, availableBalance, remainingBudget, isEn]);
 
   const insightText = useMemo(() => {
     if (monthData.totalExpense === 0) {
-      return 'Chưa có chi tiêu trong tháng này. Bắt đầu ghi ngay!';
+      return tr('Chưa có chi tiêu trong tháng này. Bắt đầu ghi ngay!', 'No expenses yet this month. Start logging now!');
     }
     if (usagePct <= 40) {
-      return `Chi tiêu ở mức vừa phải. Đã dùng hết ${usagePct}% hạn mức...`;
+      return tr(
+        `Chi tiêu ở mức vừa phải. Đã dùng hết ${usagePct}% hạn mức...`,
+        `Moderate spending. ${usagePct}% of monthly budget used...`
+      );
     }
     if (usagePct <= 75) {
-      return `Cân đối tốt! Đã dùng ${usagePct}% hạn mức tháng này.`;
+      return tr(
+        `Cân đối tốt! Đã dùng ${usagePct}% hạn mức tháng này.`,
+        `Well balanced! ${usagePct}% of monthly budget used.`
+      );
     }
     if (usagePct <= 100) {
-      return `Sắp chạm hạn mức! Đã dùng ${usagePct}% ngân sách.`;
+      return tr(
+        `Sắp chạm hạn mức! Đã dùng ${usagePct}% ngân sách.`,
+        `Close to budget limit! ${usagePct}% used.`
+      );
     }
-    return `Đã vượt hạn mức (${usagePct}%). Hãy rà soát các khoản lớn.`;
-  }, [monthData.totalExpense, usagePct]);
+    return tr(
+      `Đã vượt hạn mức (${usagePct}%). Hãy rà soát các khoản lớn.`,
+      `Over budget (${usagePct}%). Review large expenses.`
+    );
+  }, [monthData.totalExpense, usagePct, isEn]);
 
   // Monday-first grid offset
   const daysInMonth = new Date(year, monthIndex + 1, 0).getDate();
@@ -177,7 +193,7 @@ export function CalendarView({
           <button
             type="button"
             onClick={onCycleBalanceMode}
-            title="Đổi chế độ hiển thị số dư"
+            title={tr('Đổi chế độ hiển thị số dư', 'Switch balance display mode')}
             className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 transition flex items-center justify-center shrink-0 cursor-pointer"
           >
             <Wallet className="w-4 h-4 text-[#E6F1E9]" />
@@ -201,7 +217,7 @@ export function CalendarView({
         <div className="flex items-center gap-1.5 text-[#66796F] dark:text-[#9CB2A5]">
           <Flame className="w-4 h-4 text-[#E36B5D]" />
           <h2 className="text-[12px] font-bold tracking-[0.09em] uppercase">
-            Lịch tài chính
+            {tr('Lịch tài chính', 'Money calendar')}
           </h2>
         </div>
 
@@ -211,7 +227,7 @@ export function CalendarView({
           className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white dark:bg-[#1D2823] border border-[#DCE5DC] dark:border-[#2E3F36] text-[12px] font-semibold text-[#2E6245] dark:text-[#9ED1B0] shadow-xs hover:bg-[#F1F6F1] dark:hover:bg-[#24322B] transition cursor-pointer whitespace-nowrap"
         >
           <Camera className="w-3.5 h-3.5" />
-          <span>{monthData.photoCount} Ảnh</span>
+          <span>{monthData.photoCount} {tr('Ảnh', 'Photos')}</span>
         </button>
       </div>
 
@@ -222,7 +238,7 @@ export function CalendarView({
           <div className="rounded-[18px] bg-[#F7F9F8] dark:bg-[#222F29] px-3 py-2.5 border border-[#EDF2EE] dark:border-[#2D3E36]">
             <div className="flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] uppercase text-[#66756D] dark:text-[#96ACA0]">
               <ArrowUpRight className="w-3.5 h-3.5 text-[#DC2626]" />
-              <span>Chi</span>
+              <span>{tr('Chi', 'Expense')}</span>
             </div>
             <div className="mt-1 text-[15px] font-extrabold text-[#D92D20] dark:text-[#F97066] tabular-nums tracking-tight truncate">
               {monthData.totalExpense > 0 ? '-' : ''}
@@ -233,7 +249,7 @@ export function CalendarView({
           <div className="rounded-[18px] bg-[#F7F9F8] dark:bg-[#222F29] px-3 py-2.5 border border-[#EDF2EE] dark:border-[#2D3E36]">
             <div className="flex items-center gap-1 text-[10px] font-bold tracking-[0.06em] uppercase text-[#66756D] dark:text-[#96ACA0]">
               <ArrowDownLeft className="w-3.5 h-3.5 text-[#16A34A]" />
-              <span>Thu</span>
+              <span>{tr('Thu', 'Income')}</span>
             </div>
             <div className="mt-1 text-[15px] font-extrabold text-[#16A34A] dark:text-[#4ADE80] tabular-nums tracking-tight truncate">
               {monthData.totalIncome > 0 ? '+' : ''}
@@ -244,7 +260,7 @@ export function CalendarView({
 
         {/* Weekday Headers */}
         <div className="grid grid-cols-7 gap-1.5 mb-2">
-          {WEEKDAYS.map((dayLabel) => (
+          {weekdays.map((dayLabel) => (
             <div
               key={dayLabel}
               className="text-center text-[11px] font-bold text-[#7C8B83] dark:text-[#8CA296] py-0.5"
@@ -289,7 +305,10 @@ export function CalendarView({
                 key={dateStr}
                 type="button"
                 onClick={() => onSelectDay(day)}
-                aria-label={`Ngày ${day}, chi tiêu ${formatVnd(expense, settings.currency)}`}
+                aria-label={tr(
+                  `Ngày ${day}, chi tiêu ${formatVnd(expense, settings.currency)}`,
+                  `Day ${day}, spent ${formatVnd(expense, settings.currency)}`
+                )}
                 className={`relative aspect-[1/1.03] w-full rounded-[13px] overflow-hidden transition-transform active:scale-[0.94] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#31503F] ${
                   hasPhoto ? 'rounded-full shadow-xs' : cellBg
                 } ${
@@ -359,7 +378,7 @@ export function CalendarView({
         {/* Expense Level Legend */}
         <div className="mt-3.5 pt-2.5 border-t border-[#F0F4F0] dark:border-[#26342D] flex items-center justify-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-medium text-[#6B7A72] dark:text-[#96ABA0] mr-0.5">
-            Mức chi tiêu:
+            {tr('Mức chi tiêu:', 'Spending level:')}
           </span>
           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCEBD9] dark:bg-[#284233] text-[#28543A] dark:text-[#A8DFBA] text-[10px] font-bold tabular-nums">
             <span className="w-1.5 h-1.5 rounded-full bg-[#3A7D52]" />
@@ -382,7 +401,7 @@ export function CalendarView({
           <div className="flex items-center gap-1.5 text-[#66796F] dark:text-[#9CB2A5]">
             <CalendarCheck2 className="w-4 h-4 text-[#4C78D4]" />
             <h2 className="text-[12px] font-bold tracking-[0.09em] uppercase">
-              Hóa đơn sắp đến hạn
+              {tr('Hóa đơn sắp đến hạn', 'Upcoming bills')}
             </h2>
           </div>
           <button
@@ -390,14 +409,14 @@ export function CalendarView({
             onClick={onOpenBillsTab}
             className="text-[11px] font-semibold text-[#315441] dark:text-[#9ED1B0] hover:underline cursor-pointer"
           >
-            Xem tất cả
+            {tr('Xem tất cả', 'View all')}
           </button>
         </div>
 
         <div className="space-y-2">
           {upcomingBills.length === 0 ? (
             <div className="rounded-[20px] bg-white dark:bg-[#1A2420] border border-[#EDF2EE] dark:border-[#283630] px-4 py-4 text-center text-[12px] text-[#6B7A72] dark:text-[#96ABA0]">
-              Tuyệt vời! Bạn đã thanh toán hết hóa đơn tháng này.
+              {tr('Tuyệt vời! Bạn đã thanh toán hết hóa đơn tháng này.', 'Great! All bills are paid for this month.')}
             </div>
           ) : (
             upcomingBills.map((bill) => {
@@ -412,7 +431,7 @@ export function CalendarView({
                       {bill.title}
                     </p>
                     <p className="text-[11px] text-[#73847B] dark:text-[#94AA9E] mt-0.5 tabular-nums">
-                      Hạn {formatDisplayDateVi(bill.dueDate)} · {cat.label}
+                      {tr(`Hạn ${formatDisplayDateVi(bill.dueDate)}`, `Due ${formatDate(bill.dueDate)}`)} · {catLabel(bill.category, cat.label)}
                     </p>
                   </div>
 
@@ -423,7 +442,7 @@ export function CalendarView({
                     <button
                       type="button"
                       onClick={() => onToggleBillPaid(bill.id)}
-                      title="Đánh dấu đã thanh toán"
+                      title={tr('Đánh dấu đã thanh toán', 'Mark as paid')}
                       className="w-8 h-8 rounded-full border border-[#D4DFD5] dark:border-[#34463D] text-[#315441] dark:text-[#9ED1B0] hover:bg-[#315441] hover:text-white hover:border-[#315441] transition flex items-center justify-center cursor-pointer"
                     >
                       <Check className="w-3.5 h-3.5" />

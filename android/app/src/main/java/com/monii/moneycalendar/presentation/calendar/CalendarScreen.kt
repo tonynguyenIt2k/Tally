@@ -35,14 +35,18 @@ import com.monii.moneycalendar.presentation.components.MealPhotoArtwork
 import com.monii.moneycalendar.presentation.components.MoniiMascot
 import com.monii.moneycalendar.presentation.profile.SponsoredAdBannerCard
 import com.monii.moneycalendar.presentation.theme.*
+import com.monii.moneycalendar.util.LocalAppLanguage
+import com.monii.moneycalendar.util.displayLabel
 import com.monii.moneycalendar.util.formatCompactVnd
-import com.monii.moneycalendar.util.formatFullDate
+import com.monii.moneycalendar.util.formatFullDateByLang
 import com.monii.moneycalendar.util.formatVnd
+import com.monii.moneycalendar.util.tr
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
 
 private val WEEKDAYS_VI = listOf("T2", "T3", "T4", "T5", "T6", "T7", "CN")
+private val WEEKDAYS_EN = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 enum class BalanceMode {
     AVAILABLE,
@@ -101,17 +105,17 @@ fun CalendarScreen(
     val photoCount = summary?.photoCount ?: 0
 
     val (balanceLabel, balanceValue) = when (balanceMode) {
-        BalanceMode.REMAINING_BUDGET -> "HẠN MỨC CÒN LẠI" to remainingBudget
-        BalanceMode.NET_SAVING -> "TIẾT KIỆM THÁNG" to maxOf(0L, availableBalance)
-        BalanceMode.AVAILABLE -> "KHẢ DỤNG THÁNG" to availableBalance
+        BalanceMode.REMAINING_BUDGET -> tr("HẠN MỨC CÒN LẠI", "REMAINING BUDGET") to remainingBudget
+        BalanceMode.NET_SAVING -> tr("TIẾT KIỆM THÁNG", "NET SAVINGS") to maxOf(0L, availableBalance)
+        BalanceMode.AVAILABLE -> tr("KHẢ DỤNG THÁNG", "MONTHLY AVAILABLE") to availableBalance
     }
 
     val insightText = when {
-        totalExpense == 0L -> "Chưa có chi tiêu trong tháng này. Bắt đầu ghi ngay!"
-        usagePct <= 40 -> "Chi tiêu ở mức vừa phải. Đã dùng hết ${usagePct}% hạn mức..."
-        usagePct <= 75 -> "Cân đối tốt! Đã dùng ${usagePct}% hạn mức tháng này."
-        usagePct <= 100 -> "Sắp chạm hạn mức! Đã dùng ${usagePct}% ngân sách."
-        else -> "Đã vượt hạn mức (${usagePct}%). Hãy rà soát các khoản lớn."
+        totalExpense == 0L -> tr("Chưa có chi tiêu trong tháng này. Bắt đầu ghi ngay!", "No expenses this month yet. Start logging!")
+        usagePct <= 40 -> tr("Chi tiêu ở mức vừa phải. Đã dùng hết ${usagePct}% hạn mức...", "Moderate spending. ${usagePct}% of budget used...")
+        usagePct <= 75 -> tr("Cân đối tốt! Đã dùng ${usagePct}% hạn mức tháng này.", "Well balanced! ${usagePct}% of budget used.")
+        usagePct <= 100 -> tr("Sắp chạm hạn mức! Đã dùng ${usagePct}% ngân sách.", "Near limit! ${usagePct}% of budget used.")
+        else -> tr("Đã vượt hạn mức (${usagePct}%). Hãy rà soát các khoản lớn.", "Over budget (${usagePct}%). Review large expenses.")
     }
 
     val upcomingBills = remember(extras.bills) {
@@ -268,7 +272,7 @@ fun CalendarScreen(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Rounded.LocalFireDepartment, contentDescription = null, tint = FlameCoral, modifier = Modifier.size(17.dp))
                 Text(
-                    text = "LỊCH TÀI CHÍNH",
+                    text = tr("LỊCH TÀI CHÍNH", "MONEY CALENDAR"),
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 0.9.sp,
@@ -287,7 +291,7 @@ fun CalendarScreen(
             ) {
                 Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = palette.primarySoftText, modifier = Modifier.size(14.dp))
                 Text(
-                    text = "$photoCount Ảnh",
+                    text = "$photoCount ${tr("Ảnh", "Photos")}",
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.primarySoftText
@@ -311,7 +315,7 @@ fun CalendarScreen(
                 // CHI / THU boxes
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryMiniBox(
-                        label = "CHI",
+                        label = tr("CHI", "OUT"),
                         amount = "${if (totalExpense > 0) "-" else ""}${formatVnd(totalExpense)}",
                         isExpense = true,
                         accent = expenseColor,
@@ -320,7 +324,7 @@ fun CalendarScreen(
                         modifier = Modifier.weight(1f)
                     )
                     SummaryMiniBox(
-                        label = "THU",
+                        label = tr("THU", "IN"),
                         amount = "${if (totalIncome > 0) "+" else ""}${formatVnd(totalIncome)}",
                         isExpense = false,
                         accent = incomeColor,
@@ -331,8 +335,9 @@ fun CalendarScreen(
                 }
 
                 // Weekday headers
+                val weekdays = if (LocalAppLanguage.current.isEn) WEEKDAYS_EN else WEEKDAYS_VI
                 Row(modifier = Modifier.fillMaxWidth()) {
-                    WEEKDAYS_VI.forEach { day ->
+                    weekdays.forEach { day ->
                         Text(
                             text = day,
                             modifier = Modifier.weight(1f),
@@ -388,7 +393,7 @@ fun CalendarScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Mức chi tiêu: ", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (isDarkTheme) Color(0xFF96ABA0) else Color(0xFF6B7A72))
+                    Text(tr("Mức chi tiêu: ", "Spend level: "), fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = if (isDarkTheme) Color(0xFF96ABA0) else Color(0xFF6B7A72))
                     Spacer(modifier = Modifier.width(4.dp))
                     LegendPill(
                         dot = Color(0xFF3A7D52),
@@ -424,7 +429,7 @@ fun CalendarScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Rounded.EventAvailable, contentDescription = null, tint = BillBlue, modifier = Modifier.size(17.dp))
                     Text(
-                        text = "HÓA ĐƠN SẮP ĐẾN HẠN",
+                        text = tr("HÓA ĐƠN SẮP ĐẾN HẠN", "UPCOMING BILLS"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.9.sp,
@@ -432,7 +437,7 @@ fun CalendarScreen(
                     )
                 }
                 Text(
-                    text = "Xem tất cả",
+                    text = tr("Xem tất cả", "See all"),
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = palette.primarySoftText,
@@ -447,7 +452,7 @@ fun CalendarScreen(
                     modifier = Modifier.fillMaxWidth().border(1.dp, cardBorder, RoundedCornerShape(20.dp))
                 ) {
                     Text(
-                        text = "Tuyệt vời! Bạn đã thanh toán hết hóa đơn tháng này.",
+                        text = tr("Tuyệt vời! Bạn đã thanh toán hết hóa đơn tháng này.", "All caught up! No unpaid bills this month."),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -694,8 +699,9 @@ private fun UpcomingBillRow(
         ) {
             Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                 Text(bill.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val lang = LocalAppLanguage.current
                 Text(
-                    text = "Hạn ${formatFullDate(bill.dueDate)} · ${bill.category.labelVi}",
+                    text = "${tr("Hạn", "Due")} ${formatFullDateByLang(bill.dueDate, lang)} · ${bill.category.displayLabel(lang)}",
                     fontSize = 11.sp,
                     color = if (isDarkTheme) Color(0xFF94AA9E) else Color(0xFF73847B),
                     maxLines = 1,

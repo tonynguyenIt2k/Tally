@@ -78,6 +78,10 @@ export interface SubscriptionInfo {
   lastPromoCode?: string;
   isLocked?: boolean;
   lockReason?: string;
+  lockedUntilMs?: number;
+  isPermanentLock?: boolean;
+  lastDeviceId?: string;
+  trialEligible?: boolean;
 }
 
 export interface AdminManagedUser {

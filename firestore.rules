@@ -15,6 +15,19 @@ service cloud.firestore {
       return code is string && code.size() >= 4 && code.size() <= 32 && code.matches('^[A-Z0-9_\\-]+$');
     }
 
+    function isValidDeviceId(id) {
+      return id is string && id.size() >= 8 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUidList(arr) {
+      return arr is list
+        && arr.size() >= 1
+        && arr.size() <= 10
+        && arr[0] is string
+        && arr[0].size() >= 1
+        && arr[0].size() <= 128;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -187,12 +200,60 @@ service cloud.firestore {
     }
 
     function isSubDocUnlocked(subData) {
-      return !('isLocked' in subData) || subData.isLocked == false;
+      return !('isLocked' in subData)
+        || subData.isLocked == false
+        || (
+          (!('isPermanentLock' in subData) || subData.isPermanentLock == false)
+          && ('lockedUntil' in subData)
+          && subData.lockedUntil is timestamp
+          && subData.lockedUntil <= request.time
+        );
     }
 
     function isNotLocked(userId) {
       return !exists(/databases/$(database)/documents/subscriptions/$(userId))
         || isSubDocUnlocked(get(/databases/$(database)/documents/subscriptions/$(userId)).data);
+    }
+
+    function isValidDeviceRegistry(data, deviceId) {
+      return data.keys().hasAll([
+          'deviceId',
+          'trialClaimedByUid',
+          'accountUids',
+          'postUnlockUids',
+          'strikeCount',
+          'lockedUntil',
+          'isPermanentLock',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'deviceId',
+          'trialClaimedByUid',
+          'accountUids',
+          'postUnlockUids',
+          'strikeCount',
+          'lockedUntil',
+          'isPermanentLock',
+          'lastViolationAt',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.deviceId is string
+        && data.deviceId == deviceId
+        && isValidDeviceId(data.deviceId)
+        && data.trialClaimedByUid is string
+        && isValidId(data.trialClaimedByUid)
+        && isValidUidList(data.accountUids)
+        && isValidUidList(data.postUnlockUids)
+        && data.strikeCount is int
+        && data.strikeCount >= 0
+        && data.strikeCount <= 10
+        && data.lockedUntil is timestamp
+        && data.isPermanentLock is bool
+        && (!('lastViolationAt' in data) || data.lastViolationAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidSubscription(data, userId) {
@@ -214,6 +275,10 @@ service cloud.firestore {
           'lastPromoCode',
           'isLocked',
           'lockReason',
+          'lockedUntil',
+          'isPermanentLock',
+          'lastDeviceId',
+          'trialEligible',
           'createdAt',
           'updatedAt'
         ])
@@ -227,8 +292,103 @@ service cloud.firestore {
         && (!('lastPromoCode' in data) || isValidPromoCodeId(data.lastPromoCode))
         && (!('isLocked' in data) || data.isLocked is bool)
         && (!('lockReason' in data) || (data.lockReason is string && data.lockReason.size() <= 160))
+        && (!('lockedUntil' in data) || data.lockedUntil is timestamp)
+        && (!('isPermanentLock' in data) || data.isPermanentLock is bool)
+        && (!('lastDeviceId' in data) || isValidDeviceId(data.lastDeviceId))
+        && (!('trialEligible' in data) || data.trialEligible is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidDeviceTrialOnCreate(data, userId) {
+      return !('lastDeviceId' in data)
+        ? (
+            (!('trialEligible' in data) || data.trialEligible == true)
+            && data.trialEndsAt >= request.time + duration.value(71, 'h')
+            && data.trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
+          )
+        : (
+            existsAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId))
+            && (
+              getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.trialClaimedByUid == userId
+                ? (
+                    (!('trialEligible' in data) || data.trialEligible == true)
+                    && data.trialEndsAt >= request.time + duration.value(71, 'h')
+                    && data.trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
+                  )
+                : (
+                    data.trialEligible == false
+                    && data.trialEndsAt == request.time
+                  )
+            )
+          );
+    }
+
+    function isValidDeviceLockOnCreate(data, userId) {
+      return (!('isLocked' in data) || data.isLocked == false)
+        || (
+          ('lastDeviceId' in data)
+          && data.isLocked == true
+          && ('isPermanentLock' in data)
+          && ('lockedUntil' in data)
+          && existsAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId))
+          && getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.strikeCount >= 1
+          && getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.accountUids.size() >= 3
+          && getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.accountUids.hasAll([userId])
+          && data.isPermanentLock == getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.isPermanentLock
+          && data.lockedUntil == getAfter(/databases/$(database)/documents/deviceRegistries/$(data.lastDeviceId)).data.lockedUntil
+        );
+    }
+
+    function isValidDeviceAbuseLockPropagationChecked(userId, newSub, oldSub) {
+      let devId = oldSub.lastDeviceId;
+      let devAfter = getAfter(/databases/$(database)/documents/deviceRegistries/$(devId)).data;
+      return isValidDeviceId(devId)
+        && existsAfter(/databases/$(database)/documents/deviceRegistries/$(devId))
+        && devAfter.strikeCount >= 1
+        && devAfter.accountUids.size() >= 3
+        && devAfter.accountUids.hasAll([request.auth.uid, userId])
+        && newSub.isLocked == true
+        && newSub.trialEndsAt == oldSub.trialEndsAt
+        && newSub.isPermanentLock == devAfter.isPermanentLock
+        && newSub.lockedUntil == devAfter.lockedUntil
+        && (!('isPermanentLock' in oldSub) || oldSub.isPermanentLock == false || newSub.isPermanentLock == true)
+        && newSub.diff(oldSub).affectedKeys().hasOnly([
+          'isLocked',
+          'lockReason',
+          'lockedUntil',
+          'isPermanentLock',
+          'updatedAt'
+        ]);
+    }
+
+    function isValidDeviceAbuseLockPropagation(userId, newSub, oldSub) {
+      return ('lastDeviceId' in oldSub)
+        && oldSub.lastDeviceId is string
+        && isValidDeviceAbuseLockPropagationChecked(userId, newSub, oldSub);
+    }
+
+    function isValidExpiredTempUnlock(newSub, oldSub) {
+      return oldSub.isLocked == true
+        && (!('isPermanentLock' in oldSub) || oldSub.isPermanentLock == false)
+        && ('lockedUntil' in oldSub)
+        && oldSub.lockedUntil is timestamp
+        && oldSub.lockedUntil <= request.time
+        && newSub.isLocked == false
+        && newSub.lockReason == ''
+        && newSub.diff(oldSub).affectedKeys().hasOnly([
+          'isLocked',
+          'lockReason',
+          'updatedAt'
+        ])
+        && (
+          !('lastDeviceId' in oldSub)
+          || !exists(/databases/$(database)/documents/deviceRegistries/$(oldSub.lastDeviceId))
+          || (
+            get(/databases/$(database)/documents/deviceRegistries/$(oldSub.lastDeviceId)).data.isPermanentLock == false
+            && get(/databases/$(database)/documents/deviceRegistries/$(oldSub.lastDeviceId)).data.lockedUntil <= request.time
+          )
+        );
     }
 
     function isValidPromoCode(data, code) {
@@ -490,6 +650,80 @@ service cloud.firestore {
       allow delete: if isValidId(orderId) && isAdmin();
     }
 
+    // Anti-abuse device tracking (one free trial per device, 3-account temp/permanent lock)
+    match /deviceRegistries/{deviceId} {
+      allow get: if isValidDeviceId(deviceId) && isVerified();
+      allow list: if isAdmin();
+
+      allow create: if isValidDeviceId(deviceId)
+        && isVerified()
+        && isValidDeviceRegistry(incoming(), deviceId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().trialClaimedByUid == request.auth.uid
+            && incoming().accountUids == [request.auth.uid]
+            && incoming().postUnlockUids == [request.auth.uid]
+            && incoming().strikeCount == 0
+            && incoming().isPermanentLock == false
+          )
+        );
+
+      allow update: if isValidDeviceId(deviceId)
+        && isVerified()
+        && isValidDeviceRegistry(incoming(), deviceId)
+        && incoming().deviceId == existing().deviceId
+        && incoming().trialClaimedByUid == existing().trialClaimedByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            incoming().accountUids.hasAll(existing().accountUids)
+            && incoming().accountUids.hasAny([request.auth.uid])
+            && incoming().postUnlockUids.hasAny([request.auth.uid])
+            && incoming().strikeCount >= existing().strikeCount
+            && (!existing().isPermanentLock || incoming().isPermanentLock == true)
+            && incoming().lockedUntil >= existing().lockedUntil
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountUids',
+              'postUnlockUids',
+              'strikeCount',
+              'lockedUntil',
+              'isPermanentLock',
+              'lastViolationAt',
+              'updatedAt'
+            ])
+            && (
+              (
+                incoming().strikeCount == existing().strikeCount
+                && incoming().isPermanentLock == existing().isPermanentLock
+                && incoming().lockedUntil == existing().lockedUntil
+              )
+              || (
+                existing().strikeCount == 0
+                && incoming().strikeCount == 1
+                && incoming().accountUids.size() >= 3
+                && incoming().isPermanentLock == false
+                && incoming().lockedUntil >= request.time + duration.value(71, 'h')
+                && incoming().lockedUntil <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
+                && incoming().lastViolationAt == request.time
+              )
+              || (
+                existing().strikeCount >= 1
+                && incoming().strikeCount >= 2
+                && incoming().isPermanentLock == true
+                && incoming().lastViolationAt == request.time
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidDeviceId(deviceId) && isAdmin();
+    }
+
     // Isolated VIP subscription, 3-day trial & lock status per user
     match /subscriptions/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -508,10 +742,8 @@ service cloud.firestore {
             && incoming().source == 'TRIAL'
             && incoming().vipUntil == request.time
             && !('lastPromoCode' in incoming())
-            && !('lockReason' in incoming())
-            && (!('isLocked' in incoming()) || incoming().isLocked == false)
-            && incoming().trialEndsAt >= request.time + duration.value(71, 'h')
-            && incoming().trialEndsAt <= request.time + duration.value(3, 'd') + duration.value(5, 'm')
+            && isValidDeviceTrialOnCreate(incoming(), userId)
+            && isValidDeviceLockOnCreate(incoming(), userId)
           )
         );
 
@@ -530,6 +762,10 @@ service cloud.firestore {
             'lastPromoCode',
             'isLocked',
             'lockReason',
+            'lockedUntil',
+            'isPermanentLock',
+            'lastDeviceId',
+            'trialEligible',
             'updatedAt'
           ]))
           || (
@@ -538,6 +774,15 @@ service cloud.firestore {
             && incoming().trialEndsAt == existing().trialEndsAt
             && isValidPromoSubscriptionRedemption(userId, incoming(), existing())
           )
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastDeviceId', 'updatedAt'])
+          )
+          || (
+            isOwner(userId)
+            && isValidExpiredTempUnlock(incoming(), existing())
+          )
+          || isValidDeviceAbuseLockPropagation(userId, incoming(), existing())
         );
 
       allow delete: if false;

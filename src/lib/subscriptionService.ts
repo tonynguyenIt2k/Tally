@@ -32,10 +32,16 @@ import {
   type SubscriptionTier,
 } from '../types/monii';
 import { OperationType, db, handleFirestoreError, sanitizeId } from './firebase';
+import { getWebDeviceId } from './deviceIdentity';
 
 const GUEST_TRIAL_KEY = 'tally-guest-trial-started-v1';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const PROMO_CODE_RE = /^[A-Z0-9_-]{4,32}$/;
+const DEVICE_LOCK_DAYS = 3;
+const DEVICE_LOCK_REASON_3D =
+  'Tạm khóa 3 ngày do phát hiện 3 tài khoản đăng nhập trên cùng 1 thiết bị. Nếu tái phạm sẽ bị khóa vĩnh viễn.';
+const DEVICE_LOCK_REASON_PERM =
+  'Khóa vĩnh viễn do tái phạm đăng nhập nhiều tài khoản trên cùng 1 thiết bị.';
 
 function tsToMs(val: unknown): number {
   if (val instanceof Timestamp) return val.toMillis();
@@ -116,6 +122,18 @@ export function getGuestTrialSubscription(): SubscriptionInfo {
   };
 }
 
+export function isSubscriptionCurrentlyLocked(
+  sub: SubscriptionInfo | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!sub || !sub.isLocked) return false;
+  if (sub.isPermanentLock) return true;
+  if (sub.lockedUntilMs && sub.lockedUntilMs > 0) {
+    return sub.lockedUntilMs > nowMs;
+  }
+  return true; // Manual admin lock without expiration
+}
+
 export function evaluateEntitlement(
   sub: SubscriptionInfo | null,
   nowMs: number = Date.now()
@@ -127,7 +145,7 @@ export function evaluateEntitlement(
   hoursLeft: number;
   expiresAtMs: number;
 } {
-  if (!sub || sub.isLocked) {
+  if (!sub || isSubscriptionCurrentlyLocked(sub, nowMs)) {
     return { status: 'EXPIRED', hasAccess: false, isLifetime: false, daysLeft: 0, hoursLeft: 0, expiresAtMs: 0 };
   }
   if (sub.tier === 'VIP_LIFETIME') {
@@ -197,41 +215,360 @@ function parseSubscriptionDoc(safeUid: string, data: Record<string, unknown>): S
     lastPromoCode: typeof data.lastPromoCode === 'string' ? data.lastPromoCode : undefined,
     isLocked: Boolean(data.isLocked),
     lockReason: typeof data.lockReason === 'string' && data.lockReason.trim() ? data.lockReason.trim() : undefined,
+    lockedUntilMs: tsToMs(data.lockedUntil) || undefined,
+    isPermanentLock: Boolean(data.isPermanentLock),
+    lastDeviceId: typeof data.lastDeviceId === 'string' ? data.lastDeviceId : undefined,
+    trialEligible: typeof data.trialEligible === 'boolean' ? data.trialEligible : undefined,
   };
+}
+
+function uniqueCappedUids(list: unknown, addUid?: string): string[] {
+  const out: string[] = [];
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      if (typeof item === 'string' && item.trim() && !out.includes(item.trim()) && out.length < 10) {
+        out.push(item.trim());
+      }
+    }
+  }
+  if (addUid && !out.includes(addUid) && out.length < 10) {
+    out.push(addUid);
+  }
+  return out;
 }
 
 export async function ensureSubscription(user: User): Promise<SubscriptionInfo> {
   const safeUid = sanitizeId(user.uid);
   const path = `subscriptions/${safeUid}`;
-  const ref = doc(db, 'subscriptions', safeUid);
+  const subRef = doc(db, 'subscriptions', safeUid);
+  const isAdminAccount = Boolean(user.email && user.email.toLowerCase() === ADMIN_EMAIL);
 
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return parseSubscriptionDoc(safeUid, snap.data() as Record<string, unknown>);
-    }
+    const snap = await getDoc(subRef);
+    const existingSub = snap.exists()
+      ? parseSubscriptionDoc(safeUid, snap.data() as Record<string, unknown>)
+      : null;
 
     const nowMs = Date.now();
-    const trialEndsAtMs = nowMs + TRIAL_DURATION_DAYS * DAY_MS;
-    if (user.emailVerified) {
-      await setDoc(ref, {
+
+    // Admin account is exempt from multi-account device penalties & locking.
+    if (isAdminAccount) {
+      if (existingSub) return existingSub;
+      if (user.emailVerified) {
+        await setDoc(subRef, {
+          uid: safeUid,
+          tier: 'VIP_LIFETIME',
+          vipUntil: Timestamp.fromMillis(VIP_LIFETIME_SENTINEL_MS),
+          trialEndsAt: Timestamp.fromMillis(nowMs),
+          source: 'ADMIN',
+          isLocked: false,
+          lockReason: '',
+          isPermanentLock: false,
+          trialEligible: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      return {
+        uid: safeUid,
+        tier: 'VIP_LIFETIME',
+        vipUntilMs: VIP_LIFETIME_SENTINEL_MS,
+        trialEndsAtMs: nowMs,
+        source: 'ADMIN',
+        isLocked: false,
+        isPermanentLock: false,
+        trialEligible: true,
+      };
+    }
+
+    // If unverified, return provisional read-only view without writing Firestore.
+    if (!user.emailVerified) {
+      if (existingSub) return existingSub;
+      return {
         uid: safeUid,
         tier: 'FREE',
-        vipUntil: serverTimestamp(),
-        trialEndsAt: Timestamp.fromMillis(trialEndsAtMs),
+        vipUntilMs: nowMs,
+        trialEndsAtMs: nowMs + TRIAL_DURATION_DAYS * DAY_MS,
         source: 'TRIAL',
+        trialEligible: true,
+      };
+    }
+
+    // Permanently locked or actively temp-locked on its existing subscription stays locked.
+    if (existingSub?.isLocked && existingSub.isPermanentLock) {
+      return existingSub;
+    }
+
+    const deviceId = await getWebDeviceId();
+    const deviceRef = doc(db, 'deviceRegistries', deviceId);
+    const devSnap = await getDoc(deviceRef);
+
+    if (!devSnap.exists()) {
+      // First verified account ever seen on this device claims the single 3-day new-user trial.
+      const trialEndsAtMs = nowMs + TRIAL_DURATION_DAYS * DAY_MS;
+      const batch = writeBatch(db);
+      batch.set(deviceRef, {
+        deviceId,
+        trialClaimedByUid: safeUid,
+        accountUids: [safeUid],
+        postUnlockUids: [safeUid],
+        strikeCount: 0,
+        lockedUntil: serverTimestamp(),
+        isPermanentLock: false,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
+
+      if (!existingSub) {
+        batch.set(subRef, {
+          uid: safeUid,
+          tier: 'FREE',
+          vipUntil: serverTimestamp(),
+          trialEndsAt: Timestamp.fromMillis(trialEndsAtMs),
+          source: 'TRIAL',
+          isLocked: false,
+          lockReason: '',
+          isPermanentLock: false,
+          lastDeviceId: deviceId,
+          trialEligible: true,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await batch.commit();
+        return {
+          uid: safeUid,
+          tier: 'FREE',
+          vipUntilMs: nowMs,
+          trialEndsAtMs,
+          source: 'TRIAL',
+          isLocked: false,
+          isPermanentLock: false,
+          lastDeviceId: deviceId,
+          trialEligible: true,
+        };
+      }
+
+      // Check if an expired temporary lock on another device can now auto-unlock.
+      const canUnlockExpiredTemp =
+        existingSub.isLocked &&
+        !existingSub.isPermanentLock &&
+        Boolean(existingSub.lockedUntilMs && existingSub.lockedUntilMs <= nowMs);
+
+      if (canUnlockExpiredTemp) {
+        batch.update(subRef, {
+          isLocked: false,
+          lockReason: '',
+          updatedAt: serverTimestamp(),
+        });
+      }
+      if (existingSub.lastDeviceId !== deviceId) {
+        batch.update(subRef, {
+          lastDeviceId: deviceId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+      return {
+        ...existingSub,
+        isLocked: canUnlockExpiredTemp ? false : existingSub.isLocked,
+        lockReason: canUnlockExpiredTemp ? undefined : existingSub.lockReason,
+        lastDeviceId: deviceId,
+      };
     }
 
-    return {
-      uid: safeUid,
-      tier: 'FREE',
-      vipUntilMs: nowMs,
-      trialEndsAtMs,
-      source: 'TRIAL',
-    };
+    // Device already registered in Firestore.
+    const dev = devSnap.data() as Record<string, unknown>;
+    const trialClaimedByUid = String(dev.trialClaimedByUid || '');
+    const isTrialOwner = trialClaimedByUid === safeUid;
+    const prevAccountUids = uniqueCappedUids(dev.accountUids);
+    const nextAccountUids = uniqueCappedUids(prevAccountUids, safeUid);
+    const prevStrike = Number(dev.strikeCount) || 0;
+    const prevLockedUntilMs = tsToMs(dev.lockedUntil);
+    const prevPermanent = Boolean(dev.isPermanentLock);
+    const prevUpdatedAtMs = tsToMs(dev.updatedAt);
+
+    let nextPostUnlockUids = uniqueCappedUids(dev.postUnlockUids);
+    let nextStrike = prevStrike;
+    let nextLockedUntilMs = prevLockedUntilMs;
+    let nextPermanent = prevPermanent;
+    let violationJustTriggered = false;
+
+    if (prevPermanent) {
+      nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid);
+    } else if (prevStrike === 0) {
+      nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid);
+      if (nextAccountUids.length >= 3) {
+        // Strike 1: 3 distinct accounts on same device -> lock ALL 3 for 3 days.
+        nextStrike = 1;
+        nextPermanent = false;
+        nextLockedUntilMs = nowMs + DEVICE_LOCK_DAYS * DAY_MS;
+        violationJustTriggered = true;
+      }
+    } else if (prevStrike === 1) {
+      if (prevLockedUntilMs > nowMs) {
+        // Currently inside 3-day lock window; adding another account escalates to permanent.
+        nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid);
+        if (nextAccountUids.length > prevAccountUids.length && nextAccountUids.length >= 4) {
+          nextStrike = 2;
+          nextPermanent = true;
+          nextLockedUntilMs = VIP_LIFETIME_SENTINEL_MS;
+          violationJustTriggered = true;
+        }
+      } else {
+        // 3-day temporary lock expired.
+        if (prevUpdatedAtMs < prevLockedUntilMs) {
+          // First login after the 3-day unlock: reset active post-unlock tracking to this account.
+          nextPostUnlockUids = [safeUid];
+        } else {
+          nextPostUnlockUids = uniqueCappedUids(nextPostUnlockUids, safeUid);
+        }
+        // Repeat offense: a 4th new account OR logging into 3+ accounts again after unlock.
+        if (nextAccountUids.length >= 4 || nextPostUnlockUids.length >= 3) {
+          nextStrike = 2;
+          nextPermanent = true;
+          nextLockedUntilMs = VIP_LIFETIME_SENTINEL_MS;
+          violationJustTriggered = true;
+        }
+      }
+    }
+
+    const deviceCurrentlyLocked = nextPermanent || (nextStrike >= 1 && nextLockedUntilMs > nowMs);
+    const lockReason = nextPermanent ? DEVICE_LOCK_REASON_PERM : DEVICE_LOCK_REASON_3D;
+    const lockUntilTs = Timestamp.fromMillis(nextLockedUntilMs || nowMs);
+
+    const deviceNeedsUpdate =
+      nextAccountUids.length !== prevAccountUids.length ||
+      JSON.stringify(nextPostUnlockUids) !== JSON.stringify(uniqueCappedUids(dev.postUnlockUids)) ||
+      nextStrike !== prevStrike ||
+      nextPermanent !== prevPermanent ||
+      violationJustTriggered;
+
+    const batch = writeBatch(db);
+
+    if (deviceNeedsUpdate) {
+      const devPatch: Record<string, unknown> = {
+        accountUids: nextAccountUids,
+        postUnlockUids: nextPostUnlockUids,
+        strikeCount: nextStrike,
+        lockedUntil: lockUntilTs,
+        isPermanentLock: nextPermanent,
+        updatedAt: serverTimestamp(),
+      };
+      if (violationJustTriggered) {
+        devPatch.lastViolationAt = serverTimestamp();
+      }
+      batch.update(deviceRef, devPatch);
+    }
+
+    let resultSub: SubscriptionInfo;
+    if (!existingSub) {
+      const trialEligible = isTrialOwner;
+      const trialEndsAtMs = trialEligible ? nowMs + TRIAL_DURATION_DAYS * DAY_MS : nowMs;
+      const subPayload: Record<string, unknown> = {
+        uid: safeUid,
+        tier: 'FREE',
+        vipUntil: serverTimestamp(),
+        trialEndsAt: trialEligible ? Timestamp.fromMillis(trialEndsAtMs) : serverTimestamp(),
+        source: 'TRIAL',
+        isLocked: deviceCurrentlyLocked,
+        lockReason: deviceCurrentlyLocked ? lockReason : '',
+        isPermanentLock: deviceCurrentlyLocked ? nextPermanent : false,
+        lastDeviceId: deviceId,
+        trialEligible,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (deviceCurrentlyLocked) {
+        subPayload.lockedUntil = lockUntilTs;
+      }
+      batch.set(subRef, subPayload);
+      resultSub = {
+        uid: safeUid,
+        tier: 'FREE',
+        vipUntilMs: nowMs,
+        trialEndsAtMs,
+        source: 'TRIAL',
+        isLocked: deviceCurrentlyLocked,
+        lockReason: deviceCurrentlyLocked ? lockReason : undefined,
+        lockedUntilMs: deviceCurrentlyLocked ? nextLockedUntilMs : undefined,
+        isPermanentLock: deviceCurrentlyLocked ? nextPermanent : false,
+        lastDeviceId: deviceId,
+        trialEligible,
+      };
+    } else {
+      resultSub = { ...existingSub, lastDeviceId: deviceId };
+
+      if (existingSub.lastDeviceId !== deviceId) {
+        batch.update(subRef, {
+          lastDeviceId: deviceId,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      if (deviceCurrentlyLocked) {
+        const canPropagate = existingSub.lastDeviceId === deviceId;
+        if (canPropagate && (!existingSub.isLocked || violationJustTriggered || existingSub.isPermanentLock !== nextPermanent || existingSub.lockedUntilMs !== nextLockedUntilMs)) {
+          batch.update(subRef, {
+            isLocked: true,
+            lockReason,
+            lockedUntil: lockUntilTs,
+            isPermanentLock: nextPermanent,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        resultSub = {
+          ...resultSub,
+          isLocked: true,
+          lockReason,
+          lockedUntilMs: nextLockedUntilMs,
+          isPermanentLock: nextPermanent,
+        };
+      } else if (
+        existingSub.isLocked &&
+        !existingSub.isPermanentLock &&
+        existingSub.lockedUntilMs &&
+        existingSub.lockedUntilMs <= nowMs
+      ) {
+        batch.update(subRef, {
+          isLocked: false,
+          lockReason: '',
+          updatedAt: serverTimestamp(),
+        });
+        resultSub = {
+          ...resultSub,
+          isLocked: false,
+          lockReason: undefined,
+        };
+      }
+    }
+
+    // Lock ALL companion accounts registered on this same device when a violation is active/triggered.
+    if (violationJustTriggered && nextAccountUids.length >= 3) {
+      const otherUids = nextAccountUids.filter((u) => u !== safeUid);
+      const otherSnaps = await Promise.all(
+        otherUids.map((u) => getDoc(doc(db, 'subscriptions', sanitizeId(u))).catch(() => null))
+      );
+      otherSnaps.forEach((otherSnap, idx) => {
+        if (!otherSnap || !otherSnap.exists()) return;
+        const otherData = otherSnap.data() as Record<string, unknown>;
+        if (String(otherData.lastDeviceId || '') !== deviceId) return;
+        const alreadyPerm = Boolean(otherData.isPermanentLock);
+        if (alreadyPerm && !nextPermanent) return;
+        batch.update(doc(db, 'subscriptions', sanitizeId(otherUids[idx])), {
+          isLocked: true,
+          lockReason,
+          lockedUntil: lockUntilTs,
+          isPermanentLock: nextPermanent,
+          updatedAt: serverTimestamp(),
+        });
+      });
+    }
+
+    if (deviceNeedsUpdate || !existingSub || resultSub.isLocked !== existingSub.isLocked || existingSub.lastDeviceId !== deviceId) {
+      await batch.commit();
+    }
+
+    return resultSub;
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -537,6 +874,8 @@ export async function adminSetUserLock(
         source: 'ADMIN',
         isLocked,
         lockReason: cleanReason,
+        isPermanentLock: isLocked,
+        lockedUntil: Timestamp.fromMillis(isLocked ? VIP_LIFETIME_SENTINEL_MS : nowMs),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -548,18 +887,24 @@ export async function adminSetUserLock(
         source: 'ADMIN',
         isLocked,
         lockReason: cleanReason || undefined,
+        isPermanentLock: isLocked,
+        lockedUntilMs: isLocked ? VIP_LIFETIME_SENTINEL_MS : undefined,
       };
     }
 
     await updateDoc(ref, {
       isLocked,
       lockReason: cleanReason,
+      isPermanentLock: isLocked,
+      lockedUntil: Timestamp.fromMillis(isLocked ? VIP_LIFETIME_SENTINEL_MS : nowMs),
       updatedAt: serverTimestamp(),
     });
     return {
       ...existingSub,
       isLocked,
       lockReason: cleanReason || undefined,
+      isPermanentLock: isLocked,
+      lockedUntilMs: isLocked ? VIP_LIFETIME_SENTINEL_MS : undefined,
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `subscriptions/${safeUid}`);
