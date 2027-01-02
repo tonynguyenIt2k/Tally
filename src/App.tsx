@@ -6,23 +6,41 @@ import { ErrorBoundary } from './components/monii/ErrorBoundary';
 import { TallyLandingPage } from './components/landing/TallyLandingPage';
 import { useI18n } from './lib/i18n';
 import { extractPromoCodeFromQr } from './lib/subscriptionService';
+import { PromoRedeemModal } from './components/monii/PromoRedeemModal';
 
 type RootView = 'LANDING' | 'WEB_APP';
 
 function getInitialView(): RootView {
   if (typeof window === 'undefined') return 'LANDING';
-  if (window.location.hash.toLowerCase() === '#app') return 'WEB_APP';
+  return window.location.hash.toLowerCase() === '#app' ? 'WEB_APP' : 'LANDING';
+}
+
+function getInitialGiftCode(): string | null {
+  if (typeof window === 'undefined') return null;
   try {
-    if (extractPromoCodeFromQr(window.location.href)) return 'WEB_APP';
+    return extractPromoCodeFromQr(window.location.href);
   } catch {
-    // ignore malformed URL
+    return null;
   }
-  return 'LANDING';
 }
 
 export default function App() {
   const { lang, setLang, tr } = useI18n();
   const [view, setView] = useState<RootView>(getInitialView);
+  const [pendingGiftCode, setPendingGiftCode] = useState<string | null>(getInitialGiftCode);
+
+  const dismissGiftCode = () => {
+    setPendingGiftCode(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('promo');
+      url.searchParams.delete('code');
+      url.searchParams.delete('redeem');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     const onHashChange = () => {
@@ -66,7 +84,21 @@ export default function App() {
   };
 
   if (view === 'LANDING') {
-    return <TallyLandingPage onOpenWebApp={openWebApp} />;
+    return (
+      <>
+        <TallyLandingPage onOpenWebApp={openWebApp} />
+        {pendingGiftCode && (
+          <PromoRedeemModal
+            code={pendingGiftCode}
+            onDownloadApp={() => {
+              dismissGiftCode();
+              openLandingSection('#tai-apk');
+            }}
+            onClose={dismissGiftCode}
+          />
+        )}
+      </>
+    );
   }
 
   return (
@@ -142,6 +174,17 @@ export default function App() {
           </ErrorBoundary>
         </div>
       </main>
+
+      {pendingGiftCode && (
+        <PromoRedeemModal
+          code={pendingGiftCode}
+          onDownloadApp={() => {
+            dismissGiftCode();
+            openLandingSection('#tai-apk');
+          }}
+          onClose={dismissGiftCode}
+        />
+      )}
     </div>
   );
 }

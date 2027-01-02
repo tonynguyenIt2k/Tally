@@ -1081,22 +1081,13 @@ export function MoniiApp({ onOpenDownloadApk }: MoniiAppProps = {}) {
                         if (targetUid === fbUser.uid) setSubscription(updated);
                         showToast('Đã hạ về gói Miễn phí.');
                       }}
-                      onRedeemPromoCode={async (code) => {
-                        if (!fbUser) {
-                          throw new Error('Vui lòng đăng nhập tài khoản để nhập mã khuyến mại.');
-                        }
-                        const res = await redeemPromoCode(fbUser, code);
-                        setSubscription(res.subscription);
-                        if (isAdmin) {
-                          const [codes, users] = await Promise.all([
-                            listAdminPromoCodes(fbUser.uid),
-                            listAdminManagedUsers(),
-                          ]);
-                          setAdminPromoCodes(codes);
-                          setAdminUsers(users);
-                        }
-                        showToast(res.message);
-                        return res.message;
+                      onRedeemPromoCode={async () => {
+                        throw new Error(
+                          tr(
+                            'Mã quà tặng chỉ được quy đổi trong ứng dụng Tally trên Android.',
+                            'Gift card codes can only be redeemed in the Tally Android app.'
+                          )
+                        );
                       }}
                       onCreatePromoCode={async (input) => {
                         if (!fbUser || !isAdmin) {
@@ -1381,44 +1372,6 @@ export function MoniiApp({ onOpenDownloadApk }: MoniiAppProps = {}) {
             )}
 
           </>
-        )}
-
-        {pendingDeepLinkCode && !deferRedeemModal && (
-          <PromoRedeemModal
-            code={pendingDeepLinkCode}
-            isSignedIn={Boolean(fbUser)}
-            isCloudVerified={isCloudVerified}
-            isDeepLink
-            onDownloadApp={
-              onOpenDownloadApk
-                ? () => {
-                    dismissDeepLinkCode();
-                    onOpenDownloadApk();
-                  }
-                : undefined
-            }
-            onSignInRequest={!fbUser ? () => setDeferRedeemModal(true) : undefined}
-            onRedeem={async (c) => {
-              if (!fbUser) {
-                throw new Error(
-                  tr('Vui lòng đăng nhập để quy đổi mã.', 'Please sign in to redeem this code.')
-                );
-              }
-              const res = await redeemPromoCode(fbUser, c);
-              setSubscription(res.subscription);
-              if (isAdmin) {
-                const [codes, users] = await Promise.all([
-                  listAdminPromoCodes(fbUser.uid),
-                  listAdminManagedUsers(),
-                ]);
-                setAdminPromoCodes(codes);
-                setAdminUsers(users);
-              }
-              showToast(res.message);
-              return res.message;
-            }}
-            onClose={dismissDeepLinkCode}
-          />
         )}
       </div>
     </div>

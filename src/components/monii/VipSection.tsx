@@ -673,85 +673,29 @@ export function VipSection({
               onCheckStatus={onCheckOrderStatus}
             />
 
-            {/* Promo Code Redemption */}
-            <form onSubmit={(e) => void handleRedeem(e)} className="space-y-2 pt-2 border-t border-[#EDF2EE] dark:border-[#283630]">
-              <label className="block text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
-                {tr('Nhập mã khuyến mại / kích hoạt VIP', 'Redeem promo / VIP code')}
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={promoInput}
-                  onChange={(e) => setPromoInput(e.target.value.toUpperCase())}
-                  maxLength={32}
-                  placeholder={tr('VD: TALLY-XXXXXX', 'e.g. TALLY-XXXXXX')}
-                  className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] text-[12.5px] font-bold tracking-wide text-[#1F3128] dark:text-[#E7F2EB] focus:outline-none focus:ring-2 focus:ring-[#31503F]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowQrScanner(true)}
-                  disabled={redeemBusy}
-                  title={tr('Quét QR mã quà tặng', 'Scan gift QR code')}
-                  aria-label={tr('Quét QR mã quà tặng', 'Scan gift QR code')}
-                  className="px-2.5 py-2 rounded-xl bg-[#EEF4EF] dark:bg-[#24322B] text-[#28543A] dark:text-[#A8DFBA] text-[12px] font-bold flex items-center justify-center gap-1 shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <ScanLine className="w-4 h-4" />
-                  <span className="hidden sm:inline">{tr('Quét QR', 'Scan QR')}</span>
-                </button>
-                <button
-                  type="submit"
-                  disabled={redeemBusy || !isCloudVerified || !promoInput.trim()}
-                  className="px-3.5 py-2 rounded-xl bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[12px] font-bold flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  <span>{redeemBusy ? '...' : tr('Áp dụng', 'Apply')}</span>
-                </button>
-              </div>
-              {!isCloudVerified && (
-                <p className="text-[10.5px] text-[#B45309] dark:text-[#FCD34D]">
+            {/* Promo Code Redemption is Android app-only */}
+            <div className="pt-2 border-t border-[#EDF2EE] dark:border-[#283630] space-y-2">
+              <p className="text-[11px] font-semibold text-[#66786F] dark:text-[#96ACA0]">
+                {tr('Quy đổi mã quà tặng / khuyến mại VIP', 'Redeem gift card / VIP promo code')}
+              </p>
+              <div className="rounded-xl bg-[#F5F8F5] dark:bg-[#232E29] px-3 py-2.5 flex items-center justify-between gap-2.5">
+                <p className="text-[11px] leading-[1.45] text-[#4E6257] dark:text-[#A6BEB0]">
                   {tr(
-                    'Đăng nhập & xác minh email để nhập mã khuyến mại VIP đồng bộ đám mây.',
-                    'Sign in & verify your email to redeem cloud-synced VIP codes.'
+                    'Mã quà tặng chỉ hỗ trợ quy đổi trong ứng dụng Tally trên Android.',
+                    'Gift card codes can only be redeemed inside the Tally Android app.'
                   )}
                 </p>
-              )}
-              {redeemFeedback && (
-                <p
-                  className={`text-[11px] font-semibold ${
-                    redeemFeedback.ok
-                      ? 'text-[#15803D] dark:text-[#86EFAC]'
-                      : 'text-[#B91C1C] dark:text-[#FCA5A5]'
-                  }`}
+                <a
+                  href="intent://promo/#Intent;scheme=tally;package=com.tally.moneycalendar;end"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#2E4C3B] hover:bg-[#233B2E] text-white text-[11px] font-bold shrink-0 whitespace-nowrap transition"
                 >
-                  {redeemFeedback.text}
-                </p>
-              )}
-            </form>
+                  {tr('Mở app', 'Open app')}
+                </a>
+              </div>
+            </div>
           </>
         )}
       </section>
-      )}
-
-      {showQrScanner && (
-        <PromoQrScannerModal
-          onClose={() => setShowQrScanner(false)}
-          onDetected={handleQrDetected}
-        />
-      )}
-
-      {pendingRedeemCode && (
-        <PromoRedeemModal
-          code={pendingRedeemCode}
-          isSignedIn={true}
-          isCloudVerified={isCloudVerified}
-          onRedeem={async (c) => {
-            const msg = await onRedeemCode(c);
-            setPromoInput('');
-            setRedeemFeedback({ ok: true, text: msg });
-            return msg;
-          }}
-          onClose={() => setPendingRedeemCode(null)}
-        />
       )}
     </div>
   );
