@@ -25,8 +25,8 @@ import camReceiptImg from '../../assets/images/tally_cam_receipt_1798626185678.j
 import deskMapImg from '../../assets/images/tally_desk_map_1798626186760.jpg';
 
 const REPO_STORAGE_KEY = 'tally_github_repo';
-const DEFAULT_VERSION = '1.5.1';
-const DEFAULT_VERSION_CODE = 10;
+const DEFAULT_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.15.1';
+const DEFAULT_VERSION_CODE = typeof __APP_BUILD_CODE__ !== 'undefined' ? __APP_BUILD_CODE__ : 25;
 const ANDROID_PACKAGE_ID = 'com.tally.moneycalendar';
 const ENV_REPO = (import.meta.env.VITE_GITHUB_REPO as string | undefined)?.trim() ?? '';
 
@@ -210,6 +210,7 @@ export function TallyLandingPage({
       try {
         const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
           headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
         });
         if (!res.ok) {
           if (res.status === 404) {

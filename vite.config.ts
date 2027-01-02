@@ -4,8 +4,41 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
+function readAndroidVersion(): { versionName: string; versionCode: number } {
+  const propsPath = path.resolve(__dirname, 'android/version.properties');
+  const defaults = { versionName: '1.15.1', versionCode: 25 };
+  try {
+    if (!fs.existsSync(propsPath)) return defaults;
+    const raw = fs.readFileSync(propsPath, 'utf-8');
+    const map: Record<string, string> = {};
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const idx = trimmed.indexOf('=');
+      if (idx > 0) {
+        map[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+      }
+    }
+    const major = map.VERSION_MAJOR ?? '1';
+    const minor = map.VERSION_MINOR ?? '15';
+    const patch = map.VERSION_PATCH ?? '1';
+    const code = Number(map.VERSION_CODE);
+    return {
+      versionName: `${major}.${minor}.${patch}`,
+      versionCode: Number.isFinite(code) && code > 0 ? code : defaults.versionCode,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export default defineConfig(() => {
+  const androidVersion = readAndroidVersion();
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(androidVersion.versionName),
+      __APP_BUILD_CODE__: JSON.stringify(androidVersion.versionCode),
+    },
     plugins: [
       react(),
       tailwindcss(),

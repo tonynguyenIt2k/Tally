@@ -47,6 +47,9 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data
                     android:scheme="https"
+                    android:host="tallymoneycalendar.vercel.app" />
+                <data
+                    android:scheme="https"
                     android:host="ais-pre-iubv3ar442azkytudgnehm-928098287051.asia-southeast1.run.app" />
             </intent-filter>
         </activity>

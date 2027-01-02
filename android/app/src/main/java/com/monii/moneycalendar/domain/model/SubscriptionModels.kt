@@ -119,7 +119,7 @@ object VipConstants {
     const val DAY_MS = 24L * 60L * 60L * 1000L
     const val HOUR_MS = 60L * 60L * 1000L
     const val ADMIN_EMAIL = "hungboa5075@gmail.com"
-    const val PUBLIC_APP_URL = "https://ais-pre-iubv3ar442azkytudgnehm-928098287051.asia-southeast1.run.app"
+    const val PUBLIC_APP_URL = "https://tallymoneycalendar.vercel.app"
     private val PROMO_CODE_REGEX = Regex("^[A-Z0-9_-]{4,32}$")
 
     val VIETQR_BANKS: List<Pair<String, String>> = listOf(
