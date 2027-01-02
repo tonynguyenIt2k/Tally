@@ -28,7 +28,15 @@ export function PromoRedeemModal({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const deepLinkSchemeUrl = `tally://promo/${encodeURIComponent(code)}`;
+  const isAndroid =
+    typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent || '');
+  const deepLinkSchemeUrl = isAndroid
+    ? `intent://promo/${encodeURIComponent(
+        code
+      )}#Intent;scheme=tally;package=com.tally.moneycalendar;S.browser_fallback_url=${encodeURIComponent(
+        'https://tallymoneycalendar.vercel.app/#tai-apk'
+      )};end`
+    : `tally://promo/${encodeURIComponent(code)}`;
 
   const handleConfirm = async () => {
     setBusy(true);

@@ -191,6 +191,7 @@ export function TallyLandingPage({
   const [release, setRelease] = useState<ReleaseInfo | null>(null);
   const [loadingRelease, setLoadingRelease] = useState<boolean>(false);
   const [releaseError, setReleaseError] = useState<string>('');
+  const [releaseRetryTick, setReleaseRetryTick] = useState<number>(0);
   const [copiedSha1, setCopiedSha1] = useState<boolean>(false);
   const [copiedPageUrl, setCopiedPageUrl] = useState<boolean>(false);
   const [showOwnerConfig, setShowOwnerConfig] = useState<boolean>(false);
@@ -208,31 +209,65 @@ export function TallyLandingPage({
       setLoadingRelease(true);
       setReleaseError('');
       try {
-        const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
-          headers: { Accept: 'application/vnd.github+json' },
-          cache: 'no-store',
-        });
-        if (!res.ok) {
-          if (res.status === 404) {
-            throw new Error('Không tìm thấy bản phát hành công khai cho repository này.');
-          }
-          if (res.status === 403) {
-            throw new Error('GitHub tạm giới hạn lượt truy vấn. Vui lòng thử lại sau ít phút.');
-          }
-          throw new Error(`Không tải được thông tin bản phát hành (HTTP ${res.status}).`);
-        }
-        const data = (await res.json()) as {
+        type GhRelease = {
           tag_name?: string;
           name?: string;
           published_at?: string;
           body?: string;
           html_url?: string;
+          draft?: boolean;
           assets?: Array<{
             name?: string;
             browser_download_url?: string;
             size?: number;
           }>;
         };
+
+        let data: GhRelease | null = null;
+        const res = await fetch(`https://api.github.com/repos/${repoSlug}/releases/latest`, {
+          headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
+        });
+
+        if (res.ok) {
+          data = (await res.json()) as GhRelease;
+        } else if (res.status === 404) {
+          // Fall back to /releases in case latest release is marked pre-release or /latest lags behind
+          const listRes = await fetch(
+            `https://api.github.com/repos/${repoSlug}/releases?per_page=5`,
+            {
+              headers: { Accept: 'application/vnd.github+json' },
+              cache: 'no-store',
+            }
+          );
+          if (listRes.ok) {
+            const list = (await listRes.json()) as GhRelease[];
+            const published = Array.isArray(list) ? list.filter((r) => !r.draft) : [];
+            data =
+              published.find((r) =>
+                r.assets?.some((a) => (a.name ?? '').toLowerCase().endsWith('.apk'))
+              ) ??
+              published[0] ??
+              null;
+            if (!data) {
+              throw new Error(
+                'Repository chưa có bản phát hành (Release) công khai kèm tệp APK. Hãy kiểm tra GitHub Actions hoặc đặt kho ở chế độ Public.'
+              );
+            }
+          } else if (listRes.status === 404) {
+            throw new Error(
+              'Không tìm thấy bản phát hành công khai cho repository này. Nếu kho GitHub đang để Private, hãy chuyển sang Public hoặc kiểm tra lại biến VITE_GITHUB_REPO (dạng owner/repo).'
+            );
+          } else if (listRes.status === 403) {
+            throw new Error('GitHub tạm giới hạn lượt truy vấn. Vui lòng thử lại sau ít phút.');
+          } else {
+            throw new Error(`Không tải được thông tin bản phát hành (HTTP ${listRes.status}).`);
+          }
+        } else if (res.status === 403) {
+          throw new Error('GitHub tạm giới hạn lượt truy vấn. Vui lòng thử lại sau ít phút.');
+        } else {
+          throw new Error(`Không tải được thông tin bản phát hành (HTTP ${res.status}).`);
+        }
 
         const apkAsset = data.assets?.find((a) =>
           (a.name ?? '').toLowerCase().endsWith('.apk')
@@ -268,7 +303,7 @@ export function TallyLandingPage({
     return () => {
       cancelled = true;
     };
-  }, [repoSlug]);
+  }, [repoSlug, releaseRetryTick]);
 
   const handleConnectRepo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -777,11 +812,19 @@ export function TallyLandingPage({
                       )}
                     </div>
                   ) : (
-                    <div className="p-4 rounded-xl bg-white/8 border border-[#F0A89E]/35">
-                      <p className="text-[13.5px] text-[#FFD8D2]">
+                    <div className="p-4 rounded-xl bg-white/8 border border-[#F0A89E]/35 space-y-3">
+                      <p className="text-[13.5px] leading-[1.55] text-[#FFD8D2]">
                         {releaseError ||
                           `Bản ${release?.tagName ?? ''} hiện chưa sẵn sàng tệp APK tải trực tiếp. Vui lòng thử lại sau ít phút.`}
                       </p>
+                      <button
+                        type="button"
+                        onClick={() => setReleaseRetryTick((t) => t + 1)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-white/12 hover:bg-white/20 text-white text-[12.5px] font-semibold cursor-pointer transition-colors"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Thử lại</span>
+                      </button>
                     </div>
                   )}
 
