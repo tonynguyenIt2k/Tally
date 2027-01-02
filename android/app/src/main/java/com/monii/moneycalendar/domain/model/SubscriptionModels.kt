@@ -118,7 +118,7 @@ object VipConstants {
     const val TRIAL_DURATION_DAYS = 3L
     const val DAY_MS = 24L * 60L * 60L * 1000L
     const val HOUR_MS = 60L * 60L * 1000L
-    const val ADMIN_EMAIL = "teahonglove2608@gmail.com"
+    const val ADMIN_EMAIL = "hungboa5075@gmail.com"
     private val PROMO_CODE_REGEX = Regex("^[A-Z0-9_-]{4,32}$")
 
     val VIETQR_BANKS: List<Pair<String, String>> = listOf(

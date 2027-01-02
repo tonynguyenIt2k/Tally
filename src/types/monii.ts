@@ -162,5 +162,5 @@ export const VIP_YEARLY_PRICE_VND = 89_000;
 export const VIP_LIFETIME_PRICE_VND = 299_000;
 export const VIP_LIFETIME_SENTINEL_MS = Date.UTC(2099, 11, 31, 23, 59, 59);
 export const TRIAL_DURATION_DAYS = 3;
-export const ADMIN_EMAIL = 'teahonglove2608@gmail.com';
+export const ADMIN_EMAIL = 'hungboa5075@gmail.com';
 
