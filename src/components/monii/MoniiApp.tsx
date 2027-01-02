@@ -128,7 +128,11 @@ function getProviderType(user: FirebaseUser): 'google' | 'password' {
   return user.providerData.some((p) => p.providerId === 'google.com') ? 'google' : 'password';
 }
 
-export function MoniiApp() {
+interface MoniiAppProps {
+  onOpenDownloadApk?: () => void;
+}
+
+export function MoniiApp({ onOpenDownloadApk }: MoniiAppProps = {}) {
   const { tr, formatMonth, lang } = useI18n();
   const [store, setStore] = useState<MoniiStoreState>(() => loadStore());
   const [year, setYear] = useState(2026);
@@ -172,6 +176,7 @@ export function MoniiApp() {
       return null;
     }
   });
+  const [deferRedeemModal, setDeferRedeemModal] = useState(false);
 
   const pendingPrefsRef = useRef<{ userName: string; monthlyLimit: number } | null>(null);
   const loadedUidRef = useRef<string | null>(null);
@@ -633,6 +638,7 @@ export function MoniiApp() {
 
   const dismissDeepLinkCode = useCallback(() => {
     setPendingDeepLinkCode(null);
+    setDeferRedeemModal(false);
     try {
       const url = new URL(window.location.href);
       url.searchParams.delete('promo');
@@ -643,6 +649,12 @@ export function MoniiApp() {
       // ignore
     }
   }, []);
+
+  useEffect(() => {
+    if (fbUser && deferRedeemModal) {
+      setDeferRedeemModal(false);
+    }
+  }, [fbUser, deferRedeemModal]);
 
   const navItems: Array<{
     id: MoniiTab;
@@ -1368,32 +1380,45 @@ export function MoniiApp() {
               />
             )}
 
-            {pendingDeepLinkCode && (
-              <PromoRedeemModal
-                code={pendingDeepLinkCode}
-                isSignedIn={Boolean(fbUser)}
-                isCloudVerified={isCloudVerified}
-                onRedeem={async (c) => {
-                  if (!fbUser) {
-                    throw new Error(tr('Vui lòng đăng nhập để quy đổi mã.', 'Please sign in to redeem this code.'));
-                  }
-                  const res = await redeemPromoCode(fbUser, c);
-                  setSubscription(res.subscription);
-                  if (isAdmin) {
-                    const [codes, users] = await Promise.all([
-                      listAdminPromoCodes(fbUser.uid),
-                      listAdminManagedUsers(),
-                    ]);
-                    setAdminPromoCodes(codes);
-                    setAdminUsers(users);
-                  }
-                  showToast(res.message);
-                  return res.message;
-                }}
-                onClose={dismissDeepLinkCode}
-              />
-            )}
           </>
+        )}
+
+        {pendingDeepLinkCode && !deferRedeemModal && (
+          <PromoRedeemModal
+            code={pendingDeepLinkCode}
+            isSignedIn={Boolean(fbUser)}
+            isCloudVerified={isCloudVerified}
+            isDeepLink
+            onDownloadApp={
+              onOpenDownloadApk
+                ? () => {
+                    dismissDeepLinkCode();
+                    onOpenDownloadApk();
+                  }
+                : undefined
+            }
+            onSignInRequest={!fbUser ? () => setDeferRedeemModal(true) : undefined}
+            onRedeem={async (c) => {
+              if (!fbUser) {
+                throw new Error(
+                  tr('Vui lòng đăng nhập để quy đổi mã.', 'Please sign in to redeem this code.')
+                );
+              }
+              const res = await redeemPromoCode(fbUser, c);
+              setSubscription(res.subscription);
+              if (isAdmin) {
+                const [codes, users] = await Promise.all([
+                  listAdminPromoCodes(fbUser.uid),
+                  listAdminManagedUsers(),
+                ]);
+                setAdminPromoCodes(codes);
+                setAdminUsers(users);
+              }
+              showToast(res.message);
+              return res.message;
+            }}
+            onClose={dismissDeepLinkCode}
+          />
         )}
       </div>
     </div>

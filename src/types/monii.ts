@@ -163,4 +163,6 @@ export const VIP_LIFETIME_PRICE_VND = 299_000;
 export const VIP_LIFETIME_SENTINEL_MS = Date.UTC(2099, 11, 31, 23, 59, 59);
 export const TRIAL_DURATION_DAYS = 3;
 export const ADMIN_EMAIL = 'hungboa5075@gmail.com';
+export const PUBLIC_APP_URL =
+  'https://ais-pre-iubv3ar442azkytudgnehm-928098287051.asia-southeast1.run.app';
 

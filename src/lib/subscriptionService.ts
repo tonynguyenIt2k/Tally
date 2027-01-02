@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import {
   ADMIN_EMAIL,
+  PUBLIC_APP_URL,
   TRIAL_DURATION_DAYS,
   VIP_LIFETIME_PRICE_VND,
   VIP_LIFETIME_SENTINEL_MS,
@@ -58,7 +59,8 @@ export function isValidPromoCodeFormat(code: string): boolean {
 }
 
 export function buildPromoQrPayload(code: string): string {
-  return `tally://promo/${normalizePromoCode(code)}`;
+  const normalized = normalizePromoCode(code);
+  return `${PUBLIC_APP_URL}/?redeem=${encodeURIComponent(normalized)}`;
 }
 
 export function extractPromoCodeFromQr(raw: string): string | null {

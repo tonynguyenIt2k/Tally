@@ -432,8 +432,8 @@ async function renderGiftCardPng(
   ctx.fillStyle = spec.inkMuted;
   ctx.fillText(
     isEn
-      ? 'Scan QR or enter code inside Tally app'
-      : 'Quét QR hoặc nhập mã trong ứng dụng Tally',
+      ? 'Scan QR with Camera or Zalo to redeem'
+      : 'Quét QR bằng Camera hoặc Zalo để quy đổi',
     W / 2,
     1228
   );
@@ -516,12 +516,13 @@ export function PromoQrDisplayModal({ promo, onClose }: PromoQrDisplayModalProps
       const file = new File([blob], `tally-giftcard-${promo.code}.png`, {
         type: 'image/png',
       });
+      const redeemUrl = buildPromoQrPayload(promo.code);
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
           title: tr('Thẻ quà tặng Tally VIP', 'Tally VIP Gift Card'),
           text: tr(
-            `Tặng bạn thẻ quà tặng Tally VIP (${formatDurationHeadline(promo.durationDays, false)}). Mã: ${promo.code}`,
-            `Here is your Tally VIP Gift Card (${formatDurationHeadline(promo.durationDays, true)}). Code: ${promo.code}`
+            `Tặng bạn thẻ quà tặng Tally VIP (${formatDurationHeadline(promo.durationDays, false)}). Mã: ${promo.code}\nMở hoặc tải Tally để quy đổi: ${redeemUrl}`,
+            `Here is your Tally VIP Gift Card (${formatDurationHeadline(promo.durationDays, true)}). Code: ${promo.code}\nOpen or download Tally to redeem: ${redeemUrl}`
           ),
           files: [file],
         });

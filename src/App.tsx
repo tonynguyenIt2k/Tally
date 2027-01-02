@@ -5,12 +5,19 @@ import { MoniiApp } from './components/monii/MoniiApp';
 import { ErrorBoundary } from './components/monii/ErrorBoundary';
 import { TallyLandingPage } from './components/landing/TallyLandingPage';
 import { useI18n } from './lib/i18n';
+import { extractPromoCodeFromQr } from './lib/subscriptionService';
 
 type RootView = 'LANDING' | 'WEB_APP';
 
 function getInitialView(): RootView {
   if (typeof window === 'undefined') return 'LANDING';
-  return window.location.hash.toLowerCase() === '#app' ? 'WEB_APP' : 'LANDING';
+  if (window.location.hash.toLowerCase() === '#app') return 'WEB_APP';
+  try {
+    if (extractPromoCodeFromQr(window.location.href)) return 'WEB_APP';
+  } catch {
+    // ignore malformed URL
+  }
+  return 'LANDING';
 }
 
 export default function App() {
@@ -131,7 +138,7 @@ export default function App() {
       <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-8 py-8 flex flex-col items-center">
         <div className="w-full max-w-[420px]">
           <ErrorBoundary>
-            <MoniiApp />
+            <MoniiApp onOpenDownloadApk={() => openLandingSection('#tai-apk')} />
           </ErrorBoundary>
         </div>
       </main>

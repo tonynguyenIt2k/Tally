@@ -360,8 +360,8 @@ object QrCodeHelper {
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(
-            if (isEn) "Scan QR or enter code inside Tally app"
-            else "Quét QR hoặc nhập mã trong ứng dụng Tally",
+            if (isEn) "Scan QR with Camera or Zalo to redeem"
+            else "Quét QR bằng Camera hoặc Zalo để quy đổi",
             w / 2f,
             1234f,
             hintPaint
@@ -602,12 +602,20 @@ object QrCodeHelper {
             "${context.packageName}.fileprovider",
             file
         )
+        val redeemUrl = com.monii.moneycalendar.domain.model.VipConstants.buildPromoQrPayload(code)
         val shareText = if (durationDays > 0) {
             val durLabel = formatDurationHeadline(durationDays, isEn)
-            if (isEn) "Here is your Tally VIP Gift Card ($durLabel). Code: $code"
-            else "Tặng bạn thẻ quà tặng Tally VIP ($durLabel). Mã: $code"
+            if (isEn) {
+                "Here is your Tally VIP Gift Card ($durLabel). Code: $code\nOpen or download Tally to redeem: $redeemUrl"
+            } else {
+                "Tặng bạn thẻ quà tặng Tally VIP ($durLabel). Mã: $code\nMở hoặc tải Tally để quy đổi: $redeemUrl"
+            }
         } else {
-            if (isEn) "Tally VIP Gift Card code: $code" else "Mã quà tặng Tally VIP: $code"
+            if (isEn) {
+                "Tally VIP Gift Card code: $code\nOpen or download Tally to redeem: $redeemUrl"
+            } else {
+                "Mã quà tặng Tally VIP: $code\nMở hoặc tải Tally để quy đổi: $redeemUrl"
+            }
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
